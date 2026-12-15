@@ -1,0 +1,105 @@
+"""SQLite 存储：账号、令牌、业务记录、初始化标记。"""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+from contextlib import contextmanager
+
+from . import config
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS accounts (
+    id            TEXT PRIMARY KEY,
+    username      TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    salt          TEXT NOT NULL,
+    display_name  TEXT NOT NULL,
+    role          TEXT NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'active',
+    is_bootstrap  INTEGER NOT NULL DEFAULT 0,
+    created_at    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tokens (
+    token      TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    revoked    INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS items (
+    id         TEXT PRIMARY KEY,
+    value      INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+"""
+
+_lock = threading.RLock()
+_conn: sqlite3.Connection | None = None
+
+
+def _connect() -> sqlite3.Connection:
+    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(config.DB_PATH), check_same_thread=False,
+                           isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+def init() -> None:
+    """建表。空库时只建结构，账号要等 bootstrap 才有。"""
+    global _conn
+    with _lock:
+        if _conn is None:
+            _conn = _connect()
+        _conn.executescript(SCHEMA)
+
+
+def connection() -> sqlite3.Connection:
+    if _conn is None:
+        init()
+    return _conn
+
+
+@contextmanager
+def tx():
+    """写事务：出错回滚。"""
+    conn = connection()
+    with _lock:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield conn
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+        else:
+            conn.execute("COMMIT")
+
+
+def get_meta(key: str) -> str | None:
+    row = connection().execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else None
+
+
+def set_meta(key: str, value: str) -> None:
+    connection().execute(
+        "INSERT INTO meta (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, value))
+
+
+def next_id(conn: sqlite3.Connection, table: str, prefix: str) -> str:
+    """用 meta 里的计数器生成 ID，避免并发下 max(id) 冲突。"""
+    key = "seq_" + table
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    n = int(row["value"]) + 1 if row else 1
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, str(n)))
+    return "{}{}".format(prefix, n)

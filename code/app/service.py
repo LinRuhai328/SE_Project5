@@ -1,0 +1,182 @@
+"""业务操作：账号、令牌、业务记录。
+
+main.py 只负责 HTTP 层的顺序（401 → 403 → 422），这里假定入参已经过校验。
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timezone
+
+from . import config, security, store
+from .errors import (already_initialized, forbidden, invalid_credentials,
+                     not_found, not_initialized, unauthenticated, username_taken)
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _account(row: sqlite3.Row) -> dict:
+    return {
+        "id": row["id"],
+        "username": row["username"],
+        "displayName": row["display_name"],
+        "role": row["role"],
+        "status": row["status"],
+    }
+
+
+def _item(row: sqlite3.Row) -> dict:
+    return {"id": row["id"], "value": row["value"]}
+
+
+# ---------------------------------------------------------------- 状态
+
+
+def is_initialized() -> bool:
+    return store.get_meta("initialized") == "1"
+
+
+def ready() -> dict:
+    return {
+        "ready": True,
+        "contract": config.CONTRACT,
+        "project": config.PROJECT,
+        "initialized": is_initialized(),
+    }
+
+
+# ---------------------------------------------------------------- 账号
+
+
+def bootstrap(username: str, password: str) -> dict:
+    """创建首个业务管理员。显示名按约定固定。"""
+    with store.tx() as conn:
+        if store.get_meta("initialized") == "1":
+            raise already_initialized()
+        salt = security.new_salt()
+        account_id = store.next_id(conn, "accounts", "u")
+        conn.execute(
+            "INSERT INTO accounts (id, username, password_hash, salt, display_name,"
+            " role, status, is_bootstrap, created_at) VALUES (?, ?, ?, ?, ?, ?, 'active', 1, ?)",
+            (account_id, username, security.hash_password(password, salt), salt,
+             config.BOOTSTRAP_DISPLAY_NAME, config.ADMIN_ROLE, _now()))
+        store.set_meta("initialized", "1")
+        row = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
+        return _account(row)
+
+
+def register(username: str, password: str, display_name: str | None) -> dict:
+    if not is_initialized():
+        raise not_initialized()
+    salt = security.new_salt()
+    try:
+        with store.tx() as conn:
+            account_id = store.next_id(conn, "accounts", "u")
+            conn.execute(
+                "INSERT INTO accounts (id, username, password_hash, salt, display_name,"
+                " role, status, is_bootstrap, created_at) VALUES (?, ?, ?, ?, ?, ?, 'active', 0, ?)",
+                (account_id, username, security.hash_password(password, salt), salt,
+                 display_name if display_name is not None else username,
+                 config.DEFAULT_ROLE, _now()))
+            row = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    except sqlite3.IntegrityError:
+        raise username_taken()
+    return _account(row)
+
+
+def login(username: str, password: str) -> dict:
+    conn = store.connection()
+    row = conn.execute("SELECT * FROM accounts WHERE username = ?", (username,)).fetchone()
+    if row is None or row["status"] != "active":
+        raise invalid_credentials()
+    if not security.verify_password(password, row["salt"], row["password_hash"]):
+        raise invalid_credentials()
+    token = security.new_token()
+    with store.tx() as conn:
+        conn.execute("INSERT INTO tokens (token, account_id, created_at) VALUES (?, ?, ?)",
+                     (token, row["id"], _now()))
+    return {"accessToken": token, "tokenType": "Bearer", "user": _account(row)}
+
+
+def authenticate(token: str) -> sqlite3.Row:
+    conn = store.connection()
+    row = conn.execute(
+        "SELECT a.*, t.token AS tok FROM tokens t JOIN accounts a ON a.id = t.account_id"
+        " WHERE t.token = ? AND t.revoked = 0", (token,)).fetchone()
+    if row is None:
+        raise unauthenticated()
+    if row["status"] != "active":
+        raise unauthenticated()
+    return row
+
+
+def logout(token: str) -> None:
+    with store.tx() as conn:
+        conn.execute("UPDATE tokens SET revoked = 1 WHERE token = ?", (token,))
+
+
+def list_accounts() -> dict:
+    rows = store.connection().execute(
+        "SELECT * FROM accounts ORDER BY id ASC").fetchall()
+    return {"items": [_account(r) for r in rows]}
+
+
+def update_access(caller: sqlite3.Row, target_id: str, role: str, status: str) -> dict:
+    if target_id == caller["id"] or caller["is_bootstrap"] and target_id == caller["id"]:
+        raise forbidden("不能修改自己的角色或状态")
+    conn = store.connection()
+    target = conn.execute("SELECT * FROM accounts WHERE id = ?", (target_id,)).fetchone()
+    if target is None:
+        raise not_found("账号不存在")
+    if target["is_bootstrap"]:
+        raise forbidden("不能修改初始业务管理员")
+    changed = target["role"] != role or target["status"] != status
+    with store.tx() as conn:
+        conn.execute("UPDATE accounts SET role = ?, status = ? WHERE id = ?",
+                     (role, status, target_id))
+        if changed:
+            conn.execute("UPDATE tokens SET revoked = 1 WHERE account_id = ?", (target_id,))
+        row = conn.execute("SELECT * FROM accounts WHERE id = ?", (target_id,)).fetchone()
+    return _account(row)
+
+
+# ---------------------------------------------------------------- 记录
+
+
+def create_item(value: int) -> dict:
+    with store.tx() as conn:
+        item_id = store.next_id(conn, "items", "I")
+        conn.execute("INSERT INTO items (id, value, created_at) VALUES (?, ?, ?)",
+                     (item_id, value, _now()))
+    return {"id": item_id}
+
+
+def get_item(item_id: str) -> dict:
+    row = store.connection().execute(
+        "SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+    if row is None:
+        raise not_found("记录不存在")
+    return _item(row)
+
+
+def list_items() -> dict:
+    rows = store.connection().execute("SELECT * FROM items ORDER BY id ASC").fetchall()
+    return {"items": [_item(r) for r in rows]}
+
+
+def patch_item(item_id: str, value: int) -> dict:
+    with store.tx() as conn:
+        cur = conn.execute("UPDATE items SET value = ? WHERE id = ?", (value, item_id))
+        if cur.rowcount == 0:
+            raise not_found("记录不存在")
+        row = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+    return _item(row)
+
+
+def delete_item(item_id: str) -> None:
+    with store.tx() as conn:
+        cur = conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
+        if cur.rowcount == 0:
+            raise not_found("记录不存在")

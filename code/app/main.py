@@ -1,0 +1,250 @@
+"""HTTP 入口：快速看一遍顺序。
+
+受保护接口固定为 401 → 403 → 404 → 415 → 400 → 422：
+先认人，再看能不能做，再看目标在不在，最后才挑正文的毛病。
+"""
+
+from __future__ import annotations
+
+import hmac
+import json
+import os
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from . import config, service, store, validation
+from .errors import (ApiError, forbidden, invalid_json, not_found, not_ready,
+                     unauthenticated, unsupported_media)
+
+app = FastAPI(title="多人共享记账 API", version="1.0.0")
+
+
+@app.on_event("startup")
+def _startup() -> None:
+    store.init()
+
+
+@app.exception_handler(ApiError)
+async def _api_error(_: Request, exc: ApiError) -> JSONResponse:
+    headers = {}
+    if exc.www_auth:
+        headers["WWW-Authenticate"] = exc.www_auth
+    return JSONResponse(status_code=exc.status,
+                        content={"code": exc.code, "message": exc.message},
+                        headers=headers)
+
+
+# ---------------------------------------------------------------- 公共工具
+
+
+def _bearer(request: Request) -> str:
+    header = request.headers.get("authorization", "")
+    parts = header.split(" ", 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
+        raise unauthenticated()
+    return parts[1].strip()
+
+
+def _caller(request: Request):
+    return service.authenticate(_bearer(request))
+
+
+def _require_admin(account) -> None:
+    if account["role"] != config.ADMIN_ROLE:
+        raise forbidden("需要业务管理员权限")
+
+
+async def _read_json(request: Request) -> dict:
+    """按 UTF-8 JSON 解析，拒绝重复键。"""
+    ctype = (request.headers.get("content-type") or "").lower()
+    if "application/json" not in ctype:
+        raise unsupported_media()
+    raw = await request.body()
+    if not raw:
+        raise invalid_json("请求正文为空")
+
+    def no_dupes(pairs):
+        seen = {}
+        for k, v in pairs:
+            if k in seen:
+                raise _DuplicateKey(k)
+            seen[k] = v
+        return seen
+
+    try:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=no_dupes)
+    except UnicodeDecodeError:
+        raise invalid_json("正文不是 UTF-8")
+    except _DuplicateKey as exc:
+        raise invalid_json("JSON 中存在重复字段：" + exc.key)
+    except json.JSONDecodeError:
+        raise invalid_json()
+    if not isinstance(data, dict):
+        raise invalid_json("正文须为 JSON 对象")
+    return data
+
+
+class _DuplicateKey(Exception):
+    def __init__(self, key: str):
+        self.key = key
+
+
+# ---------------------------------------------------------------- 8 个账号操作
+
+
+@app.get("/v1/ready")
+def ready() -> dict:
+    try:
+        return service.ready()
+    except Exception as exc:  # noqa: BLE001
+        raise not_ready(str(exc))
+
+
+@app.post("/v1/bootstrap", status_code=201)
+async def bootstrap(request: Request) -> dict:
+    token = _bearer(request)
+    expected = os.environ.get(config.BOOTSTRAP_TOKEN_ENV, "")
+    if not expected or not hmac.compare_digest(token, expected):
+        raise unauthenticated("初始化令牌不正确")
+    if service.is_initialized():
+        raise service_already()
+    body = await _read_json(request)
+    validation.require_fields(body, ("username", "password"),
+                              ("username", "password", "displayName"))
+    username = validation.check_username(body["username"])
+    password = validation.check_password(body["password"])
+    if "displayName" in body:
+        validation.check_display_name(body["displayName"])
+    return service.bootstrap(username, password)
+
+
+def service_already():
+    from .errors import already_initialized
+    return already_initialized()
+
+
+@app.post("/v1/accounts", status_code=201)
+async def register(request: Request) -> dict:
+    if not service.is_initialized():
+        raise _not_initialized()
+    body = await _read_json(request)
+    validation.require_fields(body, ("username", "password"),
+                              ("username", "password", "displayName"))
+    username = validation.check_username(body["username"])
+    password = validation.check_password(body["password"])
+    display = None
+    if "displayName" in body:
+        display = validation.check_display_name(body["displayName"])
+    return service.register(username, password, display)
+
+
+def _not_initialized():
+    from .errors import not_initialized
+    return not_initialized()
+
+
+@app.post("/v1/auth/login")
+async def login(request: Request) -> dict:
+    body = await _read_json(request)
+    validation.require_fields(body, ("username", "password"), ("username", "password"))
+    username = validation.check_username(body["username"])
+    password = validation.check_password(body["password"])
+    return service.login(username, password)
+
+
+@app.get("/v1/me")
+def me(request: Request) -> dict:
+    return service._account(_caller(request))
+
+
+@app.post("/v1/auth/logout", status_code=204)
+def logout(request: Request) -> None:
+    token = _bearer(request)
+    service.authenticate(token)
+    service.logout(token)
+
+
+@app.get("/v1/accounts")
+def list_accounts(request: Request) -> dict:
+    account = _caller(request)
+    _require_admin(account)
+    return service.list_accounts()
+
+
+@app.put("/v1/accounts/{account_id}/access")
+async def update_access(account_id: str, request: Request) -> dict:
+    account = _caller(request)
+    _require_admin(account)
+    target = store.connection().execute(
+        "SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    if target is None:
+        raise not_found("账号不存在")
+    if account_id == account["id"] or target["is_bootstrap"]:
+        raise forbidden("不能修改自己的角色或状态，也不能修改初始业务管理员")
+    body = await _read_json(request)
+    validation.require_fields(body, ("role", "status"), ("role", "status"))
+    role = validation.check_role(body["role"])
+    status = validation.check_status(body["status"])
+    return service.update_access(account, account_id, role, status)
+
+
+# ---------------------------------------------------------------- 5 个记录操作
+
+
+@app.post("/v1/item", status_code=201)
+async def create_item(request: Request) -> dict:
+    account = _caller(request)
+    _require_admin(account)
+    body = await _read_json(request)
+    validation.require_fields(body, ("value",), ("value",))
+    return service.create_item(validation.check_value(body["value"]))
+
+
+@app.get("/v1/item")
+def get_item(request: Request) -> dict:
+    account = _caller(request)
+    del account
+    item_id = request.query_params.get("id")
+    if item_id is not None:
+        if not item_id:
+            raise invalid_request_msg("id 不能为空")
+        return service.get_item(item_id)
+    return service.list_items()
+
+
+def invalid_request_msg(msg: str):
+    from .errors import invalid_request
+    return invalid_request(msg)
+
+
+@app.patch("/v1/item")
+async def patch_item(request: Request) -> dict:
+    account = _caller(request)
+    _require_admin(account)
+    item_id = request.query_params.get("id")
+    if not item_id:
+        raise invalid_request_msg("缺少查询参数 id")
+    body = await _read_json(request)
+    validation.require_fields(body, ("value",), ("value",))
+    return service.patch_item(item_id, validation.check_value(body["value"]))
+
+
+@app.delete("/v1/item", status_code=204)
+def delete_item(request: Request) -> None:
+    account = _caller(request)
+    _require_admin(account)
+    item_id = request.query_params.get("id")
+    if not item_id:
+        raise invalid_request_msg("缺少查询参数 id")
+    service.delete_item(item_id)
+
+
+# uvicorn 的入口：python -m app.main
+def main() -> None:
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8080, log_level="info")
+
+
+if __name__ == "__main__":
+    main()

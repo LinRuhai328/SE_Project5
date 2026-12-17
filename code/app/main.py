@@ -10,7 +10,7 @@ import hmac
 import json
 import os
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from . import config, service, store, validation
@@ -159,10 +159,11 @@ def me(request: Request) -> dict:
 
 
 @app.post("/v1/auth/logout", status_code=204)
-def logout(request: Request) -> None:
+def logout(request: Request) -> Response:
     token = _bearer(request)
     service.authenticate(token)
     service.logout(token)
+    return Response(status_code=204)
 
 
 @app.get("/v1/accounts")
@@ -231,13 +232,14 @@ async def patch_item(request: Request) -> dict:
 
 
 @app.delete("/v1/item", status_code=204)
-def delete_item(request: Request) -> None:
+def delete_item(request: Request) -> Response:
     account = _caller(request)
     _require_admin(account)
     item_id = request.query_params.get("id")
     if not item_id:
         raise invalid_request_msg("缺少查询参数 id")
     service.delete_item(item_id)
+    return Response(status_code=204)
 
 
 # uvicorn 的入口：python -m app.main

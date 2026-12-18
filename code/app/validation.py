@@ -7,12 +7,19 @@ import re
 from . import config
 from .errors import invalid_request
 
-USERNAME_RE = re.compile(r"^[a-z][a-z0-9_.-]{2,31}$")
+USERNAME_RE = re.compile(r"[a-z][a-z0-9_.-]{2,31}")
 CONTROL_RE = re.compile(r"[\u0000-\u001F\u007F]")
+SURROGATE_RE = re.compile(r"[\uD800-\uDFFF]")
+
+
+def _no_surrogate(value: str, field: str) -> None:
+    """JSON 里 \\ud800 这类转义会解出孤立代理项，按 Unicode 标量约定属于非法值。"""
+    if SURROGATE_RE.search(value):
+        raise invalid_request(field + " 不能包含未配对的代理项")
 
 
 def check_username(value: object) -> str:
-    if not isinstance(value, str) or not USERNAME_RE.match(value):
+    if not isinstance(value, str) or not USERNAME_RE.fullmatch(value):
         raise invalid_request("用户名须为 3-32 位，小写字母开头，仅含小写字母、数字、_ . -")
     return value
 
@@ -20,6 +27,7 @@ def check_username(value: object) -> str:
 def check_password(value: object) -> str:
     if not isinstance(value, str):
         raise invalid_request("密码须为字符串")
+    _no_surrogate(value, "密码")
     if not (config.PASSWORD_MIN <= len(value) <= config.PASSWORD_MAX):
         raise invalid_request("密码长度须为 8-128 个字符")
     return value
@@ -28,6 +36,7 @@ def check_password(value: object) -> str:
 def check_display_name(value: object) -> str:
     if not isinstance(value, str):
         raise invalid_request("displayName 须为字符串")
+    _no_surrogate(value, "displayName")
     if not (1 <= len(value) <= 80):
         raise invalid_request("displayName 长度须为 1-80")
     if CONTROL_RE.search(value):

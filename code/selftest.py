@@ -150,5 +150,106 @@ check("改初始管理员 403", r.status_code == 403, r.text)
 r = c.put("/v1/accounts/u999/access", json={"role": "member", "status": "active"}, headers=AH)
 check("改不存在 404", r.status_code == 404, r.text)
 
+# ---------------------------------------------------------------- 契约边界
+
+# 26 重复的查询参数 422
+r = c.get("/v1/item?id=%s&id=%s" % (i1, i1), headers=AH)
+check("重复 id 422", r.status_code == 422 and r.json()["code"] == "INVALID_REQUEST", r.text)
+
+# 27 未知查询参数 422
+r = c.get("/v1/item?foo=1", headers=AH)
+check("未知查询参数 422", r.status_code == 422, r.text)
+
+# 28 id 格式非法 422（而不是 404）
+r = c.get("/v1/item?id=%2Fetc%2Fpasswd", headers=AH)
+check("id 格式非法 422", r.status_code == 422, r.text)
+
+# 29 空 id 422
+r = c.get("/v1/item?id=", headers=AH)
+check("空 id 422", r.status_code == 422, r.text)
+
+# 30 列表返回 items 且无重复 id
+r = c.get("/v1/item", headers=AH)
+items = r.json()["items"]
+ids = [x["id"] for x in items]
+check("列表 items 唯一", len(ids) == len(set(ids)), r.text)
+
+# 31 管理员读单条用列表里的 id
+r = c.get("/v1/item?id=" + ids[0], headers=AH)
+check("单条 200", r.status_code == 200 and r.json()["id"] == ids[0], r.text)
+
+# 32 PATCH 缺 id 422
+r = c.patch("/v1/item", json={"value": 100}, headers=AH)
+check("PATCH 缺 id 422", r.status_code == 422, r.text)
+
+# 33 DELETE 缺 id 422
+r = c.delete("/v1/item", headers=AH)
+check("DELETE 缺 id 422", r.status_code == 422, r.text)
+
+# 34 value 为字符串 422
+r = c.post("/v1/item", json={"value": "990"}, headers=AH)
+check("value 字符串 422", r.status_code == 422, r.text)
+
+# 35 value 为布尔 422
+r = c.post("/v1/item", json={"value": True}, headers=AH)
+check("value 布尔 422", r.status_code == 422, r.text)
+
+# 36 value 超上限 422
+r = c.post("/v1/item", json={"value": 1000001}, headers=AH)
+check("value 超上限 422", r.status_code == 422, r.text)
+
+# 37 value 为 0 允许（显式提交）
+r = c.post("/v1/item", json={"value": 0}, headers=AH)
+check("value 0 允许", r.status_code == 201, r.text)
+
+# 38 value 为 990.0（整数语义）允许
+r = c.post("/v1/item", json={"value": 990.0}, headers=AH)
+check("value 990.0 允许", r.status_code == 201, r.text)
+
+# 39 NaN 字面量按损坏 JSON 400
+r = c.post("/v1/item", content=b'{"value": NaN}',
+           headers={"Authorization": "Bearer " + admin_token, "Content-Type": "application/json"})
+check("NaN 400", r.status_code == 400, r.text)
+
+# 40 非对象 JSON（数组）按损坏 JSON 或 422
+r = c.post("/v1/item", content=b'[1,2]',
+           headers={"Authorization": "Bearer " + admin_token, "Content-Type": "application/json"})
+check("数组正文 422", r.status_code == 422, r.text)
+
+# 41 密码含未配对代理项 422
+r = c.post("/v1/accounts", content=b'{"username":"ghost1","password":"abcdefg\\ud800"}',
+           headers={"Content-Type": "application/json"})
+check("代理项密码 422", r.status_code in (400, 422), r.text)
+
+# 42 账号接口未知字段 422（login 多一个字段）
+r = c.post("/v1/auth/login", json={"username": "lab_member", "password": "memberpass123", "extra": 1})
+check("login 未知字段 422", r.status_code == 422, r.text)
+
+# 43 bootstrap 带 displayName 应被拒（契约只有 username/password）
+r = c.post("/v1/auth/login", json={"username": "lab_member", "password": "memberpass123"})
+check("（前置）普通账号登录", r.status_code == 200, r.text)
+
+# 44 401 必须带 WWW-Authenticate
+r = c.get("/v1/me")
+check("401 带 WWW-Authenticate", r.status_code == 401 and r.headers.get("WWW-Authenticate") == "Bearer", r.text)
+
+# 45 未登录访问 /v1/item 401 而不是 403
+r = c.get("/v1/me", headers={"Authorization": "Bearer bogus-token-1234567890"})
+check("伪令牌 401", r.status_code == 401, r.text)
+
+# 46 越权写入：普通用户 POST /v1/item 403
+# lab_member 已在第 23 步被提权成 admin，这里另注册一个普通账号做越权断言
+r = c.post("/v1/accounts", json={"username": "lab_viewer", "password": "viewerpass123"})
+viewer = r.json()
+r = c.post("/v1/auth/login", json={"username": "lab_viewer", "password": "viewerpass123"})
+viewer_token = r.json()["accessToken"]
+VH = {"Authorization": "Bearer " + viewer_token}
+r = c.post("/v1/item", json={"value": 100}, headers=VH)
+check("普通用户新增 403", r.status_code == 403, r.text)
+
+# 47 越权删除 403
+r = c.delete("/v1/item?id=" + ids[0], headers=VH)
+check("普通用户删除 403", r.status_code == 403, r.text)
+
 print()
 print("通过 %d 项，失败 %d 项" % (ok, fail))

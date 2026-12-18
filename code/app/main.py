@@ -9,15 +9,19 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import re
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from . import config, service, store, validation
-from .errors import (ApiError, forbidden, invalid_json, not_found, not_ready,
-                     unauthenticated, unsupported_media)
+from .errors import (ApiError, forbidden, invalid_json, invalid_request, not_found,
+                     not_ready, unauthenticated, unsupported_media)
 
 app = FastAPI(title="多人共享记账 API", version="1.0.0")
+
+# 契约里 ItemId / AccountId 的 pattern 都是 ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$
+ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 
 
 @app.on_event("startup")
@@ -73,7 +77,8 @@ async def _read_json(request: Request) -> dict:
         return seen
 
     try:
-        data = json.loads(raw.decode("utf-8"), object_pairs_hook=no_dupes)
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=no_dupes,
+                          parse_constant=_bad_constant)
     except UnicodeDecodeError:
         raise invalid_json("正文不是 UTF-8")
     except _DuplicateKey as exc:
@@ -81,13 +86,38 @@ async def _read_json(request: Request) -> dict:
     except json.JSONDecodeError:
         raise invalid_json()
     if not isinstance(data, dict):
-        raise invalid_json("正文须为 JSON 对象")
+        raise invalid_request("正文须为 JSON 对象")
     return data
+
+
+def _query_params(request: Request, allowed: tuple[str, ...]) -> dict:
+    """契约：/v1/item 只接受列出的查询参数，重复或未知参数返回 422。"""
+    seen = {}
+    for key, value in request.query_params.multi_items():
+        if key not in allowed:
+            raise invalid_request("不支持的查询参数：" + key)
+        if key in seen:
+            raise invalid_request("重复的查询参数：" + key)
+        seen[key] = value
+    return seen
+
+
+def _item_id(value: str) -> str:
+    if not value:
+        raise invalid_request("id 不能为空")
+    if not ID_RE.fullmatch(value):
+        raise invalid_request("id 格式不符合约定")
+    return value
 
 
 class _DuplicateKey(Exception):
     def __init__(self, key: str):
         self.key = key
+
+
+def _bad_constant(name: str):
+    """JSON 标准没有 NaN / Infinity 字面量，遇到就按损坏 JSON 处理。"""
+    raise invalid_json("JSON 中不允许常量 " + name)
 
 
 # ---------------------------------------------------------------- 8 个账号操作
@@ -110,12 +140,9 @@ async def bootstrap(request: Request) -> dict:
     if service.is_initialized():
         raise service_already()
     body = await _read_json(request)
-    validation.require_fields(body, ("username", "password"),
-                              ("username", "password", "displayName"))
+    validation.require_fields(body, ("username", "password"), ("username", "password"))
     username = validation.check_username(body["username"])
     password = validation.check_password(body["password"])
-    if "displayName" in body:
-        validation.check_display_name(body["displayName"])
     return service.bootstrap(username, password)
 
 
@@ -197,6 +224,7 @@ async def update_access(account_id: str, request: Request) -> dict:
 async def create_item(request: Request) -> dict:
     account = _caller(request)
     _require_admin(account)
+    _query_params(request, ())
     body = await _read_json(request)
     validation.require_fields(body, ("value",), ("value",))
     return service.create_item(validation.check_value(body["value"]))
@@ -204,28 +232,22 @@ async def create_item(request: Request) -> dict:
 
 @app.get("/v1/item")
 def get_item(request: Request) -> dict:
-    account = _caller(request)
-    del account
-    item_id = request.query_params.get("id")
-    if item_id is not None:
-        if not item_id:
-            raise invalid_request_msg("id 不能为空")
-        return service.get_item(item_id)
-    return service.list_items()
-
-
-def invalid_request_msg(msg: str):
-    from .errors import invalid_request
-    return invalid_request(msg)
+    _caller(request)
+    params = _query_params(request, ("id",))
+    item_id = params.get("id")
+    if item_id is None:
+        return service.list_items()
+    return service.get_item(_item_id(item_id))
 
 
 @app.patch("/v1/item")
 async def patch_item(request: Request) -> dict:
     account = _caller(request)
     _require_admin(account)
-    item_id = request.query_params.get("id")
-    if not item_id:
-        raise invalid_request_msg("缺少查询参数 id")
+    params = _query_params(request, ("id",))
+    if "id" not in params:
+        raise invalid_request("缺少查询参数 id")
+    item_id = _item_id(params["id"])
     body = await _read_json(request)
     validation.require_fields(body, ("value",), ("value",))
     return service.patch_item(item_id, validation.check_value(body["value"]))
@@ -235,10 +257,10 @@ async def patch_item(request: Request) -> dict:
 def delete_item(request: Request) -> Response:
     account = _caller(request)
     _require_admin(account)
-    item_id = request.query_params.get("id")
-    if not item_id:
-        raise invalid_request_msg("缺少查询参数 id")
-    service.delete_item(item_id)
+    params = _query_params(request, ("id",))
+    if "id" not in params:
+        raise invalid_request("缺少查询参数 id")
+    service.delete_item(_item_id(params["id"]))
     return Response(status_code=204)
 
 

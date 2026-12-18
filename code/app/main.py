@@ -140,8 +140,9 @@ def _bad_constant(name: str):
 def ready() -> dict:
     try:
         return service.ready()
-    except Exception as exc:  # noqa: BLE001
-        raise not_ready(str(exc))
+    except Exception:  # noqa: BLE001
+        # 不把异常原文给客户端：可能是路径、SQL 之类的内部细节
+        raise not_ready()
 
 
 @app.post("/v1/bootstrap", status_code=201)

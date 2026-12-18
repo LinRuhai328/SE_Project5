@@ -62,8 +62,15 @@ def _require_admin(account) -> None:
 async def _read_json(request: Request) -> dict:
     """按 UTF-8 JSON 解析，拒绝重复键。"""
     ctype = (request.headers.get("content-type") or "").lower()
-    if "application/json" not in ctype:
+    media, _, params = ctype.partition(";")
+    if media.strip() != "application/json":
         raise unsupported_media()
+    for part in params.split(";"):
+        name, _, value = part.strip().partition("=")
+        if name.strip() == "charset":
+            charset = value.strip().strip('"')
+            if charset not in ("utf-8", "utf8"):
+                raise unsupported_media("正文须为 UTF-8 JSON")
     raw = await request.body()
     if not raw:
         raise invalid_json("请求正文为空")
@@ -204,6 +211,8 @@ def list_accounts(request: Request) -> dict:
 async def update_access(account_id: str, request: Request) -> dict:
     account = _caller(request)
     _require_admin(account)
+    if not ID_RE.fullmatch(account_id):
+        raise invalid_request("accountId 格式不符合约定")
     target = store.connection().execute(
         "SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
     if target is None:

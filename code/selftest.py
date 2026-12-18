@@ -251,5 +251,15 @@ check("普通用户新增 403", r.status_code == 403, r.text)
 r = c.delete("/v1/item?id=" + ids[0], headers=VH)
 check("普通用户删除 403", r.status_code == 403, r.text)
 
+# 50 Content-Type 的 charset 不是 utf-8 -> 415
+r = c.post("/v1/item", content=b'{"value": 1}',
+           headers={"Authorization": "Bearer " + admin_token,
+                    "Content-Type": "application/json; charset=utf-16"})
+check("charset=utf-16 415", r.status_code == 415, r.text)
+
+# 51 accountId 格式非法 422
+r = c.put("/v1/accounts/bad%21id/access", json={"role": "member", "status": "active"}, headers=AH)
+check("accountId 非法 422", r.status_code == 422, r.text)
+
 print()
 print("通过 %d 项，失败 %d 项" % (ok, fail))

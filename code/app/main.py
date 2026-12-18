@@ -73,9 +73,23 @@ async def _read_json(request: Request) -> dict:
             charset = value.strip().strip('"')
             if charset not in ("utf-8", "utf8"):
                 raise unsupported_media("正文须为 UTF-8 JSON")
-    raw = await request.body()
-    if len(raw) > config.MAX_BODY_BYTES:
-        raise ApiError(413, "PAYLOAD_TOO_LARGE", "请求正文过大")
+    # 先看 Content-Length：声明了超大正文就别读进内存了
+    declared = request.headers.get("content-length")
+    if declared:
+        try:
+            if int(declared) > config.MAX_BODY_BYTES:
+                raise ApiError(413, "PAYLOAD_TOO_LARGE", "请求正文过大")
+        except ValueError:
+            pass
+    # 没有 Content-Length（分块传输）时，边读边数
+    chunks = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > config.MAX_BODY_BYTES:
+            raise ApiError(413, "PAYLOAD_TOO_LARGE", "请求正文过大")
+        chunks.append(chunk)
+    raw = b"".join(chunks)
     if not raw:
         raise invalid_json("请求正文为空")
 

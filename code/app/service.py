@@ -91,10 +91,17 @@ def register(username: str, password: str, display_name: str | None) -> dict:
     return _account(row)
 
 
+# 账号不存在时也走一遍同强度的哈希，避免用响应时间差枚举用户名
+_DUMMY_SALT = "00" * 16
+_DUMMY_HASH = "00" * 64
+
+
 def login(username: str, password: str) -> dict:
     with store.read() as conn:
         row = conn.execute("SELECT * FROM accounts WHERE username = ?", (username,)).fetchone()
     if row is None or row["status"] != "active":
+        # 无论哪种情况都算一次 pbkdf2，耗时与真实校验一致，不泄露账号是否存在
+        security.verify_password(password, _DUMMY_SALT, _DUMMY_HASH)
         raise invalid_credentials()
     if not security.verify_password(password, row["salt"], row["password_hash"]):
         raise invalid_credentials()

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import os
@@ -156,7 +157,7 @@ async def bootstrap(request: Request) -> dict:
     validation.require_fields(body, ("username", "password"), ("username", "password"))
     username = validation.check_username(body["username"])
     password = validation.check_password(body["password"])
-    return service.bootstrap(username, password)
+    return await asyncio.to_thread(service.bootstrap, username, password)
 
 
 def service_already():
@@ -177,7 +178,7 @@ async def register(request: Request) -> dict:
     display = None
     if "displayName" in body:
         display = validation.check_display_name(body["displayName"])
-    return service.register(username, password, display)
+    return await asyncio.to_thread(service.register, username, password, display)
 
 
 def _not_initialized():
@@ -192,7 +193,7 @@ async def login(request: Request) -> dict:
     validation.require_fields(body, ("username", "password"), ("username", "password"))
     username = validation.check_username(body["username"])
     password = validation.check_password(body["password"])
-    return service.login(username, password)
+    return await asyncio.to_thread(service.login, username, password)
 
 
 @app.get("/v1/me")
@@ -237,7 +238,7 @@ async def update_access(account_id: str, request: Request) -> dict:
     validation.require_fields(body, ("role", "status"), ("role", "status"))
     role = validation.check_role(body["role"])
     status = validation.check_status(body["status"])
-    return service.update_access(account, account_id, role, status)
+    return await asyncio.to_thread(service.update_access, account, account_id, role, status)
 
 
 # ---------------------------------------------------------------- 5 个记录操作
@@ -250,7 +251,8 @@ async def create_item(request: Request) -> dict:
     _query_params(request, ())
     body = await _read_json(request)
     validation.require_fields(body, ("value",), ("value",))
-    return service.create_item(validation.check_value(body["value"]))
+    return await asyncio.to_thread(service.create_item,
+                                   validation.check_value(body["value"]))
 
 
 @app.get("/v1/item")
@@ -273,7 +275,8 @@ async def patch_item(request: Request) -> dict:
     item_id = _item_id(params["id"])
     body = await _read_json(request)
     validation.require_fields(body, ("value",), ("value",))
-    return service.patch_item(item_id, validation.check_value(body["value"]))
+    return await asyncio.to_thread(service.patch_item, item_id,
+                                   validation.check_value(body["value"]))
 
 
 @app.delete("/v1/item", status_code=204)

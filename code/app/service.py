@@ -52,15 +52,19 @@ def ready() -> dict:
 
 def bootstrap(username: str, password: str) -> dict:
     """创建首个业务管理员。显示名按约定固定。"""
+    if store.get_meta("initialized") == "1":
+        raise already_initialized()
+    # pbkdf2 要 80ms 上下，放在事务外面算：否则整把 DB 锁会被占住
+    salt = security.new_salt()
+    password_hash = security.hash_password(password, salt)
     with store.tx() as conn:
         if store.get_meta("initialized") == "1":
             raise already_initialized()
-        salt = security.new_salt()
         account_id = store.next_id(conn, "accounts", "u")
         conn.execute(
             "INSERT INTO accounts (id, username, password_hash, salt, display_name,"
             " role, status, is_bootstrap, created_at) VALUES (?, ?, ?, ?, ?, ?, 'active', 1, ?)",
-            (account_id, username, security.hash_password(password, salt), salt,
+            (account_id, username, password_hash, salt,
              config.BOOTSTRAP_DISPLAY_NAME, config.ADMIN_ROLE, _now()))
         store.set_meta("initialized", "1")
         row = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
@@ -71,13 +75,14 @@ def register(username: str, password: str, display_name: str | None) -> dict:
     if not is_initialized():
         raise not_initialized()
     salt = security.new_salt()
+    password_hash = security.hash_password(password, salt)   # 在事务外算，别占着锁
     try:
         with store.tx() as conn:
             account_id = store.next_id(conn, "accounts", "u")
             conn.execute(
                 "INSERT INTO accounts (id, username, password_hash, salt, display_name,"
                 " role, status, is_bootstrap, created_at) VALUES (?, ?, ?, ?, ?, ?, 'active', 0, ?)",
-                (account_id, username, security.hash_password(password, salt), salt,
+                (account_id, username, password_hash, salt,
                  display_name if display_name is not None else username,
                  config.DEFAULT_ROLE, _now()))
             row = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()

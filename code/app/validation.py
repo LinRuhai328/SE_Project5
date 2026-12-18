@@ -52,8 +52,11 @@ def check_value(value: object) -> int:
     if isinstance(value, bool):
         raise invalid_request("value 须为整数（分）")
     if isinstance(value, Decimal):
+        # 先比范围，再转 int：Decimal('1e999999') 的 int() 会算很久
         if value != value.to_integral_value():
             raise invalid_request("value 须为整数（分）")
+        if value < config.VALUE_MIN or value > config.VALUE_MAX:
+            raise invalid_request("value 须在 0 到 1000000 之间")
         value = int(value)
     elif isinstance(value, float):
         if not value.is_integer():

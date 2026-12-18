@@ -10,6 +10,7 @@ import hmac
 import json
 import os
 import re
+from decimal import Decimal
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
@@ -72,6 +73,8 @@ async def _read_json(request: Request) -> dict:
             if charset not in ("utf-8", "utf8"):
                 raise unsupported_media("正文须为 UTF-8 JSON")
     raw = await request.body()
+    if len(raw) > config.MAX_BODY_BYTES:
+        raise ApiError(413, "PAYLOAD_TOO_LARGE", "请求正文过大")
     if not raw:
         raise invalid_json("请求正文为空")
 
@@ -85,12 +88,14 @@ async def _read_json(request: Request) -> dict:
 
     try:
         data = json.loads(raw.decode("utf-8"), object_pairs_hook=no_dupes,
-                          parse_constant=_bad_constant)
+                          parse_constant=_bad_constant, parse_float=Decimal)
     except UnicodeDecodeError:
         raise invalid_json("正文不是 UTF-8")
     except _DuplicateKey as exc:
-        raise invalid_json("JSON 中存在重复字段：" + exc.key)
-    except json.JSONDecodeError:
+        raise invalid_json("JSON 中存在重复字段")
+    except RecursionError:
+        raise invalid_json("JSON 嵌套过深")
+    except (json.JSONDecodeError, ValueError):
         raise invalid_json()
     if not isinstance(data, dict):
         raise invalid_request("正文须为 JSON 对象")
@@ -102,9 +107,9 @@ def _query_params(request: Request, allowed: tuple[str, ...]) -> dict:
     seen = {}
     for key, value in request.query_params.multi_items():
         if key not in allowed:
-            raise invalid_request("不支持的查询参数：" + key)
+            raise invalid_request("含不支持的查询参数")
         if key in seen:
-            raise invalid_request("重复的查询参数：" + key)
+            raise invalid_request("含重复的查询参数")
         seen[key] = value
     return seen
 
@@ -124,7 +129,7 @@ class _DuplicateKey(Exception):
 
 def _bad_constant(name: str):
     """JSON 标准没有 NaN / Infinity 字面量，遇到就按损坏 JSON 处理。"""
-    raise invalid_json("JSON 中不允许常量 " + name)
+    raise invalid_json("JSON 中含不允许的常量")
 
 
 # ---------------------------------------------------------------- 8 个账号操作
@@ -146,6 +151,7 @@ async def bootstrap(request: Request) -> dict:
         raise unauthenticated("初始化令牌不正确")
     if service.is_initialized():
         raise service_already()
+    _query_params(request, ())
     body = await _read_json(request)
     validation.require_fields(body, ("username", "password"), ("username", "password"))
     username = validation.check_username(body["username"])
@@ -162,6 +168,7 @@ def service_already():
 async def register(request: Request) -> dict:
     if not service.is_initialized():
         raise _not_initialized()
+    _query_params(request, ())
     body = await _read_json(request)
     validation.require_fields(body, ("username", "password"),
                               ("username", "password", "displayName"))
@@ -180,6 +187,7 @@ def _not_initialized():
 
 @app.post("/v1/auth/login")
 async def login(request: Request) -> dict:
+    _query_params(request, ())
     body = await _read_json(request)
     validation.require_fields(body, ("username", "password"), ("username", "password"))
     username = validation.check_username(body["username"])
@@ -189,13 +197,16 @@ async def login(request: Request) -> dict:
 
 @app.get("/v1/me")
 def me(request: Request) -> dict:
-    return service._account(_caller(request))
+    account = _caller(request)
+    _query_params(request, ())
+    return service._account(account)
 
 
 @app.post("/v1/auth/logout", status_code=204)
 def logout(request: Request) -> Response:
     token = _bearer(request)
     service.authenticate(token)
+    _query_params(request, ())
     service.logout(token)
     return Response(status_code=204)
 
@@ -204,6 +215,7 @@ def logout(request: Request) -> Response:
 def list_accounts(request: Request) -> dict:
     account = _caller(request)
     _require_admin(account)
+    _query_params(request, ())
     return service.list_accounts()
 
 
@@ -213,12 +225,14 @@ async def update_access(account_id: str, request: Request) -> dict:
     _require_admin(account)
     if not ID_RE.fullmatch(account_id):
         raise invalid_request("accountId 格式不符合约定")
-    target = store.connection().execute(
-        "SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    with store.read() as conn:
+        target = conn.execute(
+            "SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
     if target is None:
         raise not_found("账号不存在")
     if account_id == account["id"] or target["is_bootstrap"]:
         raise forbidden("不能修改自己的角色或状态，也不能修改初始业务管理员")
+    _query_params(request, ())
     body = await _read_json(request)
     validation.require_fields(body, ("role", "status"), ("role", "status"))
     role = validation.check_role(body["role"])

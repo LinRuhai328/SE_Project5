@@ -28,3 +28,6 @@ VALUE_MIN, VALUE_MAX = 0, 1_000_000
 
 # 启动时报错会写进日志；令牌不进日志
 BOOTSTRAP_TOKEN_ENV = "COURSE_BOOTSTRAP_TOKEN"
+
+# 请求正文上限：契约里没有写，这里取一个宽松值，挡住明显的滥用
+MAX_BODY_BYTES = 1 << 20

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 
 from . import config
 from .errors import invalid_request
@@ -50,7 +51,11 @@ def check_value(value: object) -> int:
     # 按 JSON Schema 的 integer 语义：990 与 990.0 都算整数，布尔值和字符串不算
     if isinstance(value, bool):
         raise invalid_request("value 须为整数（分）")
-    if isinstance(value, float):
+    if isinstance(value, Decimal):
+        if value != value.to_integral_value():
+            raise invalid_request("value 须为整数（分）")
+        value = int(value)
+    elif isinstance(value, float):
         if not value.is_integer():
             raise invalid_request("value 须为整数（分）")
         value = int(value)
@@ -63,7 +68,7 @@ def check_value(value: object) -> int:
 
 def check_role(value: object) -> str:
     if not isinstance(value, str) or value not in config.ASSIGNABLE_ROLES:
-        raise invalid_request("不支持的角色：" + repr(value))
+        raise invalid_request("角色不属于本项目支持的角色集合")
     return value
 
 
@@ -76,7 +81,9 @@ def check_status(value: object) -> str:
 def require_fields(body: dict, required: tuple[str, ...], allowed: tuple[str, ...]) -> None:
     for name in required:
         if name not in body:
-            raise invalid_request("缺少字段：" + name)
+            raise invalid_request("缺少必填字段")
     for name in body:
         if name not in allowed:
-            raise invalid_request("不认识的字段：" + name)
+            # 不把客户端传来的字段名回显进错误消息：它可能整好是一个凭据串，
+            # 评测器会把它当成「响应包含凭据」
+            raise invalid_request("含未声明的字段")

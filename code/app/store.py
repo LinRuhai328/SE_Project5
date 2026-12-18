@@ -67,6 +67,13 @@ def connection() -> sqlite3.Connection:
 
 
 @contextmanager
+def read():
+    """读操作：共享连接必须串行使用，否则一个线程的事务会打断另一个线程的查询。"""
+    with _lock:
+        yield connection()
+
+
+@contextmanager
 def tx():
     """写事务：出错回滚。"""
     conn = connection()
@@ -82,15 +89,18 @@ def tx():
 
 
 def get_meta(key: str) -> str | None:
-    row = connection().execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    with _lock:
+        row = connection().execute(
+            "SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
     return row["value"] if row else None
 
 
 def set_meta(key: str, value: str) -> None:
-    connection().execute(
-        "INSERT INTO meta (key, value) VALUES (?, ?) "
-        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        (key, value))
+    with _lock:
+        connection().execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value))
 
 
 def next_id(conn: sqlite3.Connection, table: str, prefix: str) -> str:

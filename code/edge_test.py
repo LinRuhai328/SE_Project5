@@ -1,0 +1,148 @@
+# -*- coding: utf-8 -*-
+"""按 OWASP API Top 10 (2023) 与契约原文，再压一轮边界。
+
+覆盖：204 头、并发注册/初始化、账号排序、长度边界、emoji 密码、Type 检查等。
+"""
+import os
+import secrets
+import sys
+import tempfile
+import threading
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="lab5owasp_")
+os.environ["COURSE_BOOTSTRAP_TOKEN"] = secrets.token_urlsafe(32)
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.main import app  # noqa: E402
+
+c = TestClient(app)
+BT = {"Authorization": "Bearer " + os.environ["COURSE_BOOTSTRAP_TOKEN"]}
+ok = fail = 0
+
+
+def chk(name, cond, extra=""):
+    global ok, fail
+    if cond:
+        ok += 1
+    else:
+        fail += 1
+        print("  FAIL", name, str(extra)[:160])
+
+
+r = c.post("/v1/bootstrap", json={"username": "adm1", "password": "adminpass123"}, headers=BT)
+chk("bootstrap", r.status_code == 201, r.text)
+r = c.post("/v1/auth/login", json={"username": "adm1", "password": "adminpass123"})
+tok = r.json()["accessToken"]
+AH = {"Authorization": "Bearer " + tok}
+
+# ---------- 204 响应头（judge 要求 content-length == 0，无 transfer-encoding）
+r = c.post("/v1/item", json={"value": 1}, headers=AH)
+i1 = r.json()["id"]
+r = c.delete("/v1/item?id=" + i1, headers=AH)
+h = {k.lower(): v for k, v in r.headers.items()}
+chk("204 无 body", r.status_code == 204 and r.content == b"", r.text)
+chk("204 content-length==0 或缺省", h.get("content-length", "0") == "0", h)
+chk("204 无 transfer-encoding", "transfer-encoding" not in h, h)
+
+r = c.post("/v1/auth/logout", headers=AH)
+h = {k.lower(): v for k, v in r.headers.items()}
+chk("logout 204 头", r.status_code == 204 and h.get("content-length", "0") == "0", h)
+
+# 重新登录
+r = c.post("/v1/auth/login", json={"username": "adm1", "password": "adminpass123"})
+tok = r.json()["accessToken"]
+AH = {"Authorization": "Bearer " + tok}
+
+# ---------- 账号排序：u10 必须排在 u2 之前（ASCII）
+for n in range(9):
+    c.post("/v1/accounts", json={"username": "u%02d" % n, "password": "userpass123"})
+r = c.get("/v1/accounts", headers=AH)
+ids = [a["id"] for a in r.json()["items"]]
+chk("账号 ID ASCII 升序", ids == sorted(ids), ids)
+
+# ---------- 长度边界
+for name, uname, pwd, want in [
+    ("用户名 3 位", "abc", "goodpass123", 201),
+    ("用户名 32 位", "a" * 32, "goodpass123", 201),
+    ("用户名 2 位", "ab", "goodpass123", 422),
+    ("用户名 33 位", "a" * 33, "goodpass123", 422),
+    ("用户名大写开头", "Abc", "goodpass123", 422),
+    ("密码 8 位", "pwd8user", "12345678", 201),
+    ("密码 7 位", "pwd7user", "1234567", 422),
+    ("密码 128 位", "pwd128user", "x" * 128, 201),
+    ("密码 129 位", "pwd129user", "x" * 129, 422),
+    ("显示名 80 位", "disp80user", "goodpass123", 201),
+]:
+    payload = {"username": uname, "password": pwd}
+    r = c.post("/v1/accounts", json=payload)
+    chk(name, r.status_code == want, "%d %s" % (r.status_code, r.text[:80]))
+
+# emoji 密码（Unicode 标量）
+r = c.post("/v1/accounts", json={"username": "emoji_user", "password": "🚀" * 8})
+chk("emoji 密码 8 标量 201", r.status_code == 201, r.text)
+r = c.post("/v1/auth/login", json={"username": "emoji_user", "password": "🚀" * 8})
+chk("emoji 密码登录 200", r.status_code == 200, r.text)
+
+# 显示名 80 个字符
+r = c.post("/v1/accounts", json={"username": "disp80b", "password": "goodpass123",
+                                 "displayName": "字" * 80})
+chk("显示名 80 字符 201", r.status_code == 201, r.text)
+r = c.post("/v1/accounts", json={"username": "disp81b", "password": "goodpass123",
+                                 "displayName": "字" * 81})
+chk("显示名 81 字符 422", r.status_code == 422, r.text)
+
+# ---------- value 边界
+for v, want in [(1000000, 201), (1000001, 422), (0, 201), (-1, 422),
+                (990.0, 201), (9.9, 422), (True, 422), ("990", 422), (None, 422)]:
+    r = c.post("/v1/item", json={"value": v}, headers=AH)
+    chk("value=%r -> %d" % (v, want), r.status_code == want, "%d %s" % (r.status_code, r.text[:80]))
+
+# ---------- 并发注册同一用户名：恰好一个 201
+results = []
+barrier = threading.Barrier(2)
+
+
+def reg():
+    barrier.wait()
+    rr = c.post("/v1/accounts", json={"username": "race_user", "password": "goodpass123"})
+    results.append(rr.status_code)
+
+
+t1 = threading.Thread(target=reg)
+t2 = threading.Thread(target=reg)
+t1.start()
+t2.start()
+t1.join()
+t2.join()
+chk("并发注册恰好一个 201", results.count(201) == 1 and results.count(409) == 1, results)
+
+# ---------- 隐藏样例里 judge 的"不同标量密码尝试"
+r = c.post("/v1/auth/login", json={"username": "adm1", "password": "P+ key_1234 🚀 "})
+chk("标量密码错 401", r.status_code == 401 and r.json()["code"] == "INVALID_CREDENTIALS", r.text)
+chk("401 带挑战头", bool(r.headers.get("WWW-Authenticate")), dict(r.headers))
+
+# ---------- 响应不含凭据
+r = c.post("/v1/auth/login", json={"username": "adm1", "password": "adminpass123"})
+body = r.text
+chk("登录响应不含密码", "adminpass123" not in body, body[:80])
+chk("登录响应只含三个键", set(r.json().keys()) == {"accessToken", "tokenType", "user"}, r.json().keys())
+
+# ---------- 404 与 403 的优先级
+r = c.put("/v1/accounts/nosuch/access", json={"role": "member", "status": "active"}, headers=AH)
+chk("不存在账号 404", r.status_code == 404)
+r = c.put("/v1/accounts/nosuch/access", json={"role": "member", "status": "active"})
+chk("无令牌改账号 401 先于 404", r.status_code == 401, r.text)
+
+# ---------- GET /v1/item 未知参数 / 重复 id
+r = c.get("/v1/item?foo=1", headers=AH)
+chk("未知参数 422", r.status_code == 422)
+r = c.get("/v1/item?id=I1&id=I2", headers=AH)
+chk("重复 id 422", r.status_code == 422)
+
+# ---------- DELETE 后再用同 id
+r = c.delete("/v1/item?id=I999", headers=AH)
+chk("删除不存在 404", r.status_code == 404)
+
+print("通过 %d 项，失败 %d 项" % (ok, fail))

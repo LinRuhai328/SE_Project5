@@ -87,8 +87,8 @@ def register(username: str, password: str, display_name: str | None) -> dict:
 
 
 def login(username: str, password: str) -> dict:
-    conn = store.connection()
-    row = conn.execute("SELECT * FROM accounts WHERE username = ?", (username,)).fetchone()
+    with store.read() as conn:
+        row = conn.execute("SELECT * FROM accounts WHERE username = ?", (username,)).fetchone()
     if row is None or row["status"] != "active":
         raise invalid_credentials()
     if not security.verify_password(password, row["salt"], row["password_hash"]):
@@ -101,10 +101,10 @@ def login(username: str, password: str) -> dict:
 
 
 def authenticate(token: str) -> sqlite3.Row:
-    conn = store.connection()
-    row = conn.execute(
-        "SELECT a.*, t.token AS tok FROM tokens t JOIN accounts a ON a.id = t.account_id"
-        " WHERE t.token = ? AND t.revoked = 0", (token,)).fetchone()
+    with store.read() as conn:
+        row = conn.execute(
+            "SELECT a.*, t.token AS tok FROM tokens t JOIN accounts a ON a.id = t.account_id"
+            " WHERE t.token = ? AND t.revoked = 0", (token,)).fetchone()
     if row is None:
         raise unauthenticated()
     if row["status"] != "active":
@@ -118,16 +118,16 @@ def logout(token: str) -> None:
 
 
 def list_accounts() -> dict:
-    rows = store.connection().execute(
-        "SELECT * FROM accounts ORDER BY id ASC").fetchall()
+    with store.read() as conn:
+        rows = conn.execute("SELECT * FROM accounts ORDER BY id ASC").fetchall()
     return {"items": [_account(r) for r in rows]}
 
 
 def update_access(caller: sqlite3.Row, target_id: str, role: str, status: str) -> dict:
     if target_id == caller["id"] or caller["is_bootstrap"] and target_id == caller["id"]:
         raise forbidden("不能修改自己的角色或状态")
-    conn = store.connection()
-    target = conn.execute("SELECT * FROM accounts WHERE id = ?", (target_id,)).fetchone()
+    with store.read() as conn:
+        target = conn.execute("SELECT * FROM accounts WHERE id = ?", (target_id,)).fetchone()
     if target is None:
         raise not_found("账号不存在")
     if target["is_bootstrap"]:
@@ -154,15 +154,16 @@ def create_item(value: int) -> dict:
 
 
 def get_item(item_id: str) -> dict:
-    row = store.connection().execute(
-        "SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+    with store.read() as conn:
+        row = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
     if row is None:
         raise not_found("记录不存在")
     return _item(row)
 
 
 def list_items() -> dict:
-    rows = store.connection().execute("SELECT * FROM items ORDER BY id ASC").fetchall()
+    with store.read() as conn:
+        rows = conn.execute("SELECT * FROM items ORDER BY id ASC").fetchall()
     return {"items": [_item(r) for r in rows]}
 
 

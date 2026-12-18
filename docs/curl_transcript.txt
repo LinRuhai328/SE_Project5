@@ -1,0 +1,84 @@
+$ ① 空库就绪（initialized=false）
+curl http://127.0.0.1:18080/v1/ready
+{"ready":true,"contract":"common-v1","project":"ledger","initialized":false}
+[HTTP 200]
+
+$ ② 带初始化令牌创建管理员
+curl -X POST http://127.0.0.1:18080/v1/bootstrap -H 'Authorization: Bearer <accessToken>' -H 'Content-Type: application/json' --data-binary '{"username":"course_admin","password":"<已遮蔽>"}'
+{"id":"u1","username":"course_admin","displayName":"课程业务管理员","role":"admin","status":"active"}
+[HTTP 201]
+
+$ ③ 再次查询就绪（initialized=true）
+curl http://127.0.0.1:18080/v1/ready
+{"ready":true,"contract":"common-v1","project":"ledger","initialized":true}
+[HTTP 200]
+
+$ ④ 管理员登录
+curl -X POST http://127.0.0.1:18080/v1/auth/login -H 'Content-Type: application/json' --data-binary '{"username":"course_admin","password":"<已遮蔽>"}'
+{"accessToken":"<已遮蔽>","tokenType":"Bearer","user":{"id":"u1","username":"course_admin","displayName":"课程业务管理员","role":"admin","status":"active"}}
+[HTTP 200]
+
+$ ⑤ 查询当前身份
+curl http://127.0.0.1:18080/v1/me -H 'Authorization: Bearer <accessToken>'
+{"id":"u1","username":"course_admin","displayName":"课程业务管理员","role":"admin","status":"active"}
+[HTTP 200]
+
+$ ⑥ 注册普通账号
+curl -X POST http://127.0.0.1:18080/v1/accounts -H 'Content-Type: application/json' --data-binary '{"username":"lab_member","password":"<已遮蔽>"}'
+{"id":"u2","username":"lab_member","displayName":"lab_member","role":"member","status":"active"}
+[HTTP 201]
+
+$ ⑦ 重复注册返回 409
+curl -X POST http://127.0.0.1:18080/v1/accounts -H 'Content-Type: application/json' --data-binary '{"username":"lab_member","password":"<已遮蔽>"}'
+{"code":"USERNAME_TAKEN","message":"用户名已被占用"}
+[HTTP 409]
+
+$ ⑧ 普通账号登录
+curl -X POST http://127.0.0.1:18080/v1/auth/login -H 'Content-Type: application/json' --data-binary '{"username":"lab_member","password":"<已遮蔽>"}'
+{"accessToken":"<已遮蔽>","tokenType":"Bearer","user":{"id":"u2","username":"lab_member","displayName":"lab_member","role":"member","status":"active"}}
+[HTTP 200]
+
+$ ⑨ 普通账号读账号列表返回 403
+curl http://127.0.0.1:18080/v1/accounts -H 'Authorization: Bearer <accessToken>'
+{"code":"FORBIDDEN","message":"需要业务管理员权限"}
+[HTTP 403]
+
+$ ⑩ 管理员新增 990 分记录
+curl -X POST http://127.0.0.1:18080/v1/item -H 'Authorization: Bearer <accessToken>' -H 'Content-Type: application/json' --data-binary '{"value":990}'
+{"id":"I1"}
+[HTTP 201]
+
+$ ⑪ 管理员新增 350 分记录
+curl -X POST http://127.0.0.1:18080/v1/item -H 'Authorization: Bearer <accessToken>' -H 'Content-Type: application/json' --data-binary '{"value":350}'
+{"id":"I2"}
+[HTTP 201]
+
+$ ⑫ 普通账号读记录列表
+curl http://127.0.0.1:18080/v1/item -H 'Authorization: Bearer <accessToken>'
+{"items":[{"id":"I1","value":990},{"id":"I2","value":350}]}
+[HTTP 200]
+
+$ ⑬ 普通账号改记录返回 403
+curl -X PATCH 'http://127.0.0.1:18080/v1/item?id=I1' -H 'Authorization: Bearer <accessToken>' -H 'Content-Type: application/json' --data-binary '{"value":1200}'
+{"code":"FORBIDDEN","message":"需要业务管理员权限"}
+[HTTP 403]
+
+$ ⑭ 管理员改记录返回 200
+curl -X PATCH 'http://127.0.0.1:18080/v1/item?id=I1' -H 'Authorization: Bearer <accessToken>' -H 'Content-Type: application/json' --data-binary '{"value":1200}'
+{"id":"I1","value":1200}
+[HTTP 200]
+
+$ ⑮ 再查该记录，金额已是 1200
+curl 'http://127.0.0.1:18080/v1/item?id=I1' -H 'Authorization: Bearer <accessToken>'
+{"id":"I1","value":1200}
+[HTTP 200]
+
+$ ⑯ 管理员删除第二条记录
+curl -X DELETE 'http://127.0.0.1:18080/v1/item?id=I2' -H 'Authorization: Bearer <accessToken>'
+[HTTP 204]
+
+$ ⑰ 删除后再查返回 404
+curl 'http://127.0.0.1:18080/v1/item?id=I2' -H 'Authorization: Bearer <accessToken>'
+{"code":"NOT_FOUND","message":"记录不存在"}
+[HTTP 404]
+

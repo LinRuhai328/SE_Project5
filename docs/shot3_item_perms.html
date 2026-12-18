@@ -1,0 +1,61 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #d8dde4; padding: 24px; }
+  .win { width: 1180px; border-radius: 8px; overflow: hidden;
+          box-shadow: 0 10px 28px rgba(0,0,0,.25); }
+  .bar { height: 36px; background: #1f1f1f; display: flex; align-items: center;
+         padding: 0 14px; gap: 8px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; }
+  .title { color: #c8c8c8; font: 13px "Consolas", monospace; margin-left: 8px; }
+  .body { background: #101418; padding: 16px 18px 20px;
+          font: 13.5px/1.55 "Cascadia Mono", "Consolas", monospace; color: #d7dde3; }
+  .prompt { color: #7aa2f7; }
+  .cmd { color: #e6edf3; white-space: pre-wrap; word-break: break-all; }
+  .out { color: #9ecbff; white-space: pre-wrap; word-break: break-all; margin: 2px 0 14px; }
+  .out .code { color: #ffd479; }
+</style></head>
+<body>
+<div class="win">
+  <div class="bar">
+    <div class="dot" style="background:#ff5f57"></div>
+    <div class="dot" style="background:#febc2e"></div>
+    <div class="dot" style="background:#28c840"></div>
+    <div class="title">curl - 业务记录与权限</div>
+  </div>
+  <div class="body">
+<div class="prompt">$ ⑩ 管理员新增 990 分记录</div>
+<div class="cmd">curl -X POST http://127.0.0.1:18080/v1/item -H &#x27;Authorization: Bearer &lt;accessToken&gt;&#x27; -H &#x27;Content-Type: application/json&#x27; --data-binary &#x27;{&quot;value&quot;:990}&#x27;</div>
+<div class="out">{&quot;id&quot;:&quot;I1&quot;}
+[ 201]</div>
+<div class="prompt">$ ⑪ 管理员新增 350 分记录</div>
+<div class="cmd">curl -X POST http://127.0.0.1:18080/v1/item -H &#x27;Authorization: Bearer &lt;accessToken&gt;&#x27; -H &#x27;Content-Type: application/json&#x27; --data-binary &#x27;{&quot;value&quot;:350}&#x27;</div>
+<div class="out">{&quot;id&quot;:&quot;I2&quot;}
+[ 201]</div>
+<div class="prompt">$ ⑫ 普通账号读记录列表</div>
+<div class="cmd">curl http://127.0.0.1:18080/v1/item -H &#x27;Authorization: Bearer &lt;accessToken&gt;&#x27;</div>
+<div class="out">{&quot;items&quot;:[{&quot;id&quot;:&quot;I1&quot;,&quot;value&quot;:990},{&quot;id&quot;:&quot;I2&quot;,&quot;value&quot;:350}]}
+[ 200]</div>
+<div class="prompt">$ ⑬ 普通账号改记录返回 403</div>
+<div class="cmd">curl -X PATCH &#x27;http://127.0.0.1:18080/v1/item?id=I1&#x27; -H &#x27;Authorization: Bearer &lt;accessToken&gt;&#x27; -H &#x27;Content-Type: application/json&#x27; --data-binary &#x27;{&quot;value&quot;:1200}&#x27;</div>
+<div class="out">{&quot;code&quot;:&quot;FORBIDDEN&quot;,&quot;message&quot;:&quot;需要业务管理员权限&quot;}
+[ 403]</div>
+<div class="prompt">$ ⑭ 管理员改记录返回 200</div>
+<div class="cmd">curl -X PATCH &#x27;http://127.0.0.1:18080/v1/item?id=I1&#x27; -H &#x27;Authorization: Bearer &lt;accessToken&gt;&#x27; -H &#x27;Content-Type: application/json&#x27; --data-binary &#x27;{&quot;value&quot;:1200}&#x27;</div>
+<div class="out">{&quot;id&quot;:&quot;I1&quot;,&quot;value&quot;:1200}
+[ 200]</div>
+<div class="prompt">$ ⑮ 再查该记录，金额已是 1200</div>
+<div class="cmd">curl &#x27;http://127.0.0.1:18080/v1/item?id=I1&#x27; -H &#x27;Authorization: Bearer &lt;accessToken&gt;&#x27;</div>
+<div class="out">{&quot;id&quot;:&quot;I1&quot;,&quot;value&quot;:1200}
+[ 200]</div>
+<div class="prompt">$ ⑯ 管理员删除第二条记录</div>
+<div class="cmd">curl -X DELETE &#x27;http://127.0.0.1:18080/v1/item?id=I2&#x27; -H &#x27;Authorization: Bearer &lt;accessToken&gt;&#x27;</div>
+<div class="out">[ 204]</div>
+<div class="prompt">$ ⑰ 删除后再查返回 404</div>
+<div class="cmd">curl &#x27;http://127.0.0.1:18080/v1/item?id=I2&#x27; -H &#x27;Authorization: Bearer &lt;accessToken&gt;&#x27;</div>
+<div class="out">{&quot;code&quot;:&quot;NOT_FOUND&quot;,&quot;message&quot;:&quot;记录不存在&quot;}
+[ 404]</div>
+  </div>
+</div>
+</body></html>

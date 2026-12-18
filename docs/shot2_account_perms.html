@@ -1,0 +1,46 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #d8dde4; padding: 24px; }
+  .win { width: 1180px; border-radius: 8px; overflow: hidden;
+          box-shadow: 0 10px 28px rgba(0,0,0,.25); }
+  .bar { height: 36px; background: #1f1f1f; display: flex; align-items: center;
+         padding: 0 14px; gap: 8px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; }
+  .title { color: #c8c8c8; font: 13px "Consolas", monospace; margin-left: 8px; }
+  .body { background: #101418; padding: 16px 18px 20px;
+          font: 13.5px/1.55 "Cascadia Mono", "Consolas", monospace; color: #d7dde3; }
+  .prompt { color: #7aa2f7; }
+  .cmd { color: #e6edf3; white-space: pre-wrap; word-break: break-all; }
+  .out { color: #9ecbff; white-space: pre-wrap; word-break: break-all; margin: 2px 0 14px; }
+  .out .code { color: #ffd479; }
+</style></head>
+<body>
+<div class="win">
+  <div class="bar">
+    <div class="dot" style="background:#ff5f57"></div>
+    <div class="dot" style="background:#febc2e"></div>
+    <div class="dot" style="background:#28c840"></div>
+    <div class="title">curl - 普通账号与权限</div>
+  </div>
+  <div class="body">
+<div class="prompt">$ ⑥ 注册普通账号</div>
+<div class="cmd">curl -X POST http://127.0.0.1:18080/v1/accounts -H &#x27;Content-Type: application/json&#x27; --data-binary &#x27;{&quot;username&quot;:&quot;lab_member&quot;,&quot;password&quot;:&quot;&lt;已遮蔽&gt;&quot;}&#x27;</div>
+<div class="out">{&quot;id&quot;:&quot;u2&quot;,&quot;username&quot;:&quot;lab_member&quot;,&quot;displayName&quot;:&quot;lab_member&quot;,&quot;role&quot;:&quot;member&quot;,&quot;status&quot;:&quot;active&quot;}
+[ 201]</div>
+<div class="prompt">$ ⑦ 重复注册返回 409</div>
+<div class="cmd">curl -X POST http://127.0.0.1:18080/v1/accounts -H &#x27;Content-Type: application/json&#x27; --data-binary &#x27;{&quot;username&quot;:&quot;lab_member&quot;,&quot;password&quot;:&quot;&lt;已遮蔽&gt;&quot;}&#x27;</div>
+<div class="out">{&quot;code&quot;:&quot;USERNAME_TAKEN&quot;,&quot;message&quot;:&quot;用户名已被占用&quot;}
+[ 409]</div>
+<div class="prompt">$ ⑧ 普通账号登录</div>
+<div class="cmd">curl -X POST http://127.0.0.1:18080/v1/auth/login -H &#x27;Content-Type: application/json&#x27; --data-binary &#x27;{&quot;username&quot;:&quot;lab_member&quot;,&quot;password&quot;:&quot;&lt;已遮蔽&gt;&quot;}&#x27;</div>
+<div class="out">{&quot;accessToken&quot;:&quot;&lt;已遮蔽&gt;&quot;,&quot;tokenType&quot;:&quot;Bearer&quot;,&quot;user&quot;:{&quot;id&quot;:&quot;u2&quot;,&quot;username&quot;:&quot;lab_member&quot;,&quot;displayName&quot;:&quot;lab_member&quot;,&quot;role&quot;:&quot;member&quot;,&quot;status&quot;:&quot;active&quot;}}
+[ 200]</div>
+<div class="prompt">$ ⑨ 普通账号读账号列表返回 403</div>
+<div class="cmd">curl http://127.0.0.1:18080/v1/accounts -H &#x27;Authorization: Bearer &lt;accessToken&gt;&#x27;</div>
+<div class="out">{&quot;code&quot;:&quot;FORBIDDEN&quot;,&quot;message&quot;:&quot;需要业务管理员权限&quot;}
+[ 403]</div>
+  </div>
+</div>
+</body></html>

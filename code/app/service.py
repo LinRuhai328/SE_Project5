@@ -50,15 +50,23 @@ def ready() -> dict:
 # ---------------------------------------------------------------- 账号
 
 
+def _has_any_account(conn: sqlite3.Connection) -> bool:
+    return conn.execute("SELECT 1 FROM accounts LIMIT 1").fetchone() is not None
+
+
 def bootstrap(username: str, password: str) -> dict:
     """创建首个业务管理员。显示名按约定固定。"""
     if store.get_meta("initialized") == "1":
         raise already_initialized()
+    with store.read() as conn:
+        if _has_any_account(conn):
+            # 契约：数据区已有账号时也拒绝（哪怕 initialized 标记没置）
+            raise already_initialized()
     # pbkdf2 要 80ms 上下，放在事务外面算：否则整把 DB 锁会被占住
     salt = security.new_salt()
     password_hash = security.hash_password(password, salt)
     with store.tx() as conn:
-        if store.get_meta("initialized") == "1":
+        if store.get_meta("initialized") == "1" or _has_any_account(conn):
             raise already_initialized()
         account_id = store.next_id(conn, "accounts", "u")
         conn.execute(

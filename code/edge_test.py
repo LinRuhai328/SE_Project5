@@ -268,4 +268,35 @@ _db6.close()
 _r = c.get("/v1/ready")
 chk("恢复表结构后 ready 200", _r.status_code == 200, _r.text)
 
+# ---------- 表在但列缺（行还在）：login/me 应 503 不是 500（sqlite3.Row 的 IndexError）
+import sqlite3 as _sq6  # noqa: E402
+
+# tokens 表在前面被 DROP 并重建过，旧令牌没了；在改表前先重新登录
+_r = c.post("/v1/auth/login", json={"username": "adm1", "password": "adminpass123"})
+_tok2 = _r.json().get("accessToken") if _r.status_code == 200 else None
+chk("改表前能重新登录", _tok2 is not None, _r.text)
+_AH2 = {"Authorization": "Bearer " + (_tok2 or "")}
+_r = c.get("/v1/me", headers=_AH2)
+chk("改表前 me 200", _r.status_code == 200, _r.text)
+
+_db7 = _sq6.connect(str(__import__("app.config", fromlist=["x"]).DB_PATH))
+_db7.execute("ALTER TABLE accounts RENAME TO accounts_old2")
+_db7.execute("CREATE TABLE accounts (id TEXT PRIMARY KEY, username TEXT, password_hash TEXT,"
+             " salt TEXT, display_name TEXT, role TEXT, is_bootstrap INTEGER)")
+_db7.execute("INSERT INTO accounts SELECT id, username, password_hash, salt, display_name,"
+             " role, is_bootstrap FROM accounts_old2")
+_db7.commit()
+_db7.close()
+_r = c.post("/v1/auth/login", json={"username": "adm1", "password": "adminpass123"})
+chk("accounts 缺 status 列 login 503", _r.status_code == 503, _r.text)
+_r = c.get("/v1/me", headers=_AH2)
+chk("accounts 缺 status 列 me 503", _r.status_code == 503, _r.text)
+_db8 = _sq6.connect(str(__import__("app.config", fromlist=["x"]).DB_PATH))
+_db8.execute("DROP TABLE accounts")
+_db8.execute("ALTER TABLE accounts_old2 RENAME TO accounts")
+_db8.commit()
+_db8.close()
+_r = c.get("/v1/me", headers=_AH2)
+chk("恢复表后 me 200", _r.status_code == 200, _r.text)
+
 print("通过 %d 项，失败 %d 项" % (ok, fail))

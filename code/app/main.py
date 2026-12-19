@@ -45,6 +45,14 @@ async def _storage_error(_: Request, exc: sqlite3.Error) -> JSONResponse:
                         content={"code": "NOT_READY", "message": "服务尚未就绪"})
 
 
+@app.exception_handler(IndexError)
+async def _row_shape_error(_: Request, exc: IndexError) -> JSONResponse:
+    # sqlite3.Row 取不存在的列会抛 IndexError（表在但列缺、旧 schema）。
+    # 和 sqlite3.Error 一样按「结构不可用」回 503，而不是 500
+    return JSONResponse(status_code=503,
+                        content={"code": "NOT_READY", "message": "服务尚未就绪"})
+
+
 @app.exception_handler(ApiError)
 async def _api_error(_: Request, exc: ApiError) -> JSONResponse:
     headers = {}

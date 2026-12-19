@@ -111,6 +111,10 @@ async def _read_json(request: Request) -> dict:
         raise invalid_json("JSON 中存在重复字段")
     except RecursionError:
         raise invalid_json("JSON 嵌套过深")
+    except ArithmeticError:
+        # Decimal 的指数超出自身范围时抛 decimal.InvalidOperation（ArithmeticError），
+        # 它是合法 JSON 数字但服务端表示不了 —— 按「取值不合规」处理
+        raise invalid_request("数值超出服务端可表示范围")
     except (json.JSONDecodeError, ValueError):
         raise invalid_json()
     if not isinstance(data, dict):

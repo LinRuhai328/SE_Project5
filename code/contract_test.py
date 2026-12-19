@@ -308,4 +308,18 @@ chk("非法 id 422", r.status_code == 422, r.text)
 r = c.post("/v1/item?x=1", json={"value": 1}, headers=AH)
 chk("POST 带未知参数 422", r.status_code == 422, r.text)
 
+
+# ---------- 超大指数：Decimal() 抛 InvalidOperation（ArithmeticError），不是 ValueError
+_r = c.post("/v1/item", content=b'{"value": 1e9999999999999999999}', headers=AH)
+chk("19 位指数 422（不是 500）", _r.status_code == 422 and _r.json()["code"] == "INVALID_REQUEST", _r.text)
+
+_r = c.post("/v1/item", content=b'{"value": 1e-9999999999999999999}', headers=AH)
+chk("负 19 位指数 422", _r.status_code == 422, _r.text)
+
+_r = c.post("/v1/item", content=b'{"value": 1e999999999999999999}', headers=AH)
+chk("18 位指数 422（范围外）", _r.status_code == 422, _r.text)
+
+_r = c.post("/v1/item", content=b'{"value": 990}', headers=AH)
+chk("正常 990 仍 201", _r.status_code == 201, _r.text)
+
 print("通过 %d 项，失败 %d 项" % (ok, fail))

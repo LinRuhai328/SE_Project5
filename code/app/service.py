@@ -47,6 +47,9 @@ def is_initialized() -> bool:
 
 
 def ready() -> dict:
+    if not store.schema_ok():
+        # 结构被破坏（表被删）：契约要求「存储和结构可用时」才 200
+        raise sqlite3.OperationalError("结构不完整")
     return {
         "ready": True,
         "contract": config.CONTRACT,

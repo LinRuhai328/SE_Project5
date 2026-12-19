@@ -235,4 +235,18 @@ _r = c.post("/v1/bootstrap", json={"username": "admQ", "password": "adminpass123
 os.environ["COURSE_BOOTSTRAP_TOKEN"] = _orig_env_tok
 chk("环境变量令牌含代理项 -> 401 不是 500", _r.status_code == 401, _r.text)
 
+# ---------- 表被删 -> 结构不可用 -> ready 503；再 init 恢复
+import sqlite3 as _sq4  # noqa: E402
+from app import store as _st4  # noqa: E402
+
+_db4 = _sq4.connect(str(__import__("app.config", fromlist=["x"]).DB_PATH))
+_db4.execute("DROP TABLE tokens")
+_db4.commit()
+_db4.close()
+_r = c.get("/v1/ready")
+chk("tokens 表被删后 ready 503", _r.status_code == 503, _r.text)
+_st4.init()
+_r = c.get("/v1/ready")
+chk("再 init 后 ready 200", _r.status_code == 200, _r.text)
+
 print("通过 %d 项，失败 %d 项" % (ok, fail))

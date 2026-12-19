@@ -105,6 +105,18 @@ def get_meta(key: str) -> str | None:
     return row["value"] if row else None
 
 
+_TABLES = ("meta", "accounts", "tokens", "items")
+
+
+def schema_ok() -> bool:
+    """四张表都在才算结构可用（契约：存储和结构可用时 /v1/ready 才 200）。"""
+    with _lock:
+        rows = connection().execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+    names = {r["name"] for r in rows}
+    return all(name in names for name in _TABLES)
+
+
 def set_meta(key: str, value: str) -> None:
     with _lock:
         connection().execute(

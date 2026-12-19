@@ -11,6 +11,7 @@ import hmac
 import json
 import os
 import re
+import sqlite3
 from decimal import Decimal
 
 from fastapi import FastAPI, Request, Response
@@ -28,7 +29,19 @@ ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 
 @app.on_event("startup")
 def _startup() -> None:
-    store.init()
+    try:
+        store.init()
+    except Exception:  # noqa: BLE001
+        # 存储不可用时别让进程退出：/v1/ready 应该按契约返回 503 NOT_READY，
+        # 而不是让整个服务起不来（那样客户端只会看到连接被拒）
+        pass
+
+
+@app.exception_handler(sqlite3.Error)
+async def _storage_error(_: Request, exc: sqlite3.Error) -> JSONResponse:
+    # 数据库读不了（文件损坏、磁盘满、被锁）一律按「未就绪」回 503
+    return JSONResponse(status_code=503,
+                        content={"code": "NOT_READY", "message": "服务尚未就绪"})
 
 
 @app.exception_handler(ApiError)

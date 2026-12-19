@@ -138,7 +138,15 @@ def authenticate(token: str) -> sqlite3.Row:
 
 
 def logout(token: str) -> None:
+    # 检查 + 撤销放进同一个事务：两个并发的 logout 只有一个能成功，
+    # 另一个看到 revoked=1 就按「已登出的令牌」返回 401
     with store.tx() as conn:
+        row = conn.execute(
+            "SELECT t.revoked AS revoked, a.status AS status FROM tokens t"
+            " JOIN accounts a ON a.id = t.account_id WHERE t.token = ?",
+            (token,)).fetchone()
+        if row is None or row["revoked"] or row["status"] != "active":
+            raise unauthenticated()
         conn.execute("UPDATE tokens SET revoked = 1 WHERE token = ?", (token,))
 
 

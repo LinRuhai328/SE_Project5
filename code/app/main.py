@@ -187,9 +187,15 @@ async def bootstrap(request: Request) -> dict:
     token = _bearer(request)
     expected = os.environ.get(config.BOOTSTRAP_TOKEN_ENV, "")
     # hmac.compare_digest 不接受含非 ASCII 的 str；按 bytes 比，顺便让任何
-    # 非 ASCII 令牌自然判为不匹配，而不是抛 TypeError 变 500
-    if not expected or not hmac.compare_digest(token.encode("utf-8"),
-                                                expected.encode("utf-8")):
+    # 非 ASCII 令牌自然判为不匹配，而不是抛 TypeError 变 500。
+    # 环境变量里可能有非法字节（surrogateescape 出来的代理项），
+    # 那种情况下 encode 会抛 UnicodeEncodeError —— 一样按「不匹配」处理
+    try:
+        expected_bytes = expected.encode("utf-8")
+        token_bytes = token.encode("utf-8")
+    except UnicodeEncodeError:
+        raise unauthenticated("初始化令牌不正确")
+    if not expected or not hmac.compare_digest(token_bytes, expected_bytes):
         raise unauthenticated("初始化令牌不正确")
     if service.is_initialized():
         raise service_already()

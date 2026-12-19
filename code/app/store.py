@@ -42,7 +42,12 @@ _conn: sqlite3.Connection | None = None
 
 
 def _connect() -> sqlite3.Connection:
-    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        # DATA_DIR 被占成一个普通文件、或目录不可建：这不是 sqlite3.Error，
+        # 统一转成 sqlite3.OperationalError，走 503 NOT_READY 而不是 500
+        raise sqlite3.OperationalError("数据目录不可用") from exc
     conn = sqlite3.connect(str(config.DB_PATH), check_same_thread=False,
                            isolation_level=None)
     conn.row_factory = sqlite3.Row

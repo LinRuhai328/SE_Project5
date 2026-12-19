@@ -207,4 +207,32 @@ chk("标记被清后 ready 仍 true", _r.status_code == 200 and _r.json().get("i
 _r = c.post("/v1/bootstrap", json={"username": "admZ", "password": "adminpass123"}, headers=BT)
 chk("标记被清后 bootstrap 仍 409", _r.status_code == 409, _r.text)
 
+# ---------- DATA_DIR 被占成普通文件：_connect 抛 sqlite3.OperationalError（不是 OSError -> 500）
+import sqlite3 as _sq3  # noqa: E402
+import tempfile as _tf  # noqa: E402
+from pathlib import Path as _Path  # noqa: E402
+from app import config as _cfg, store as _st  # noqa: E402
+
+_orig_dir = _cfg.DATA_DIR
+_tmpf = _Path(_tf.mkdtemp()) / "not_a_dir"
+_tmpf.write_text("x")
+_cfg.DATA_DIR = _tmpf
+try:
+    _st._connect()
+    _ok = False
+except _sq3.OperationalError:
+    _ok = True
+except Exception:
+    _ok = False
+_cfg.DATA_DIR = _orig_dir
+chk("DATA_DIR 是文件时 _connect 抛 OperationalError", _ok)
+
+# ---------- 环境变量里的 bootstrap 令牌含代理项（非法字节）时不能 500
+_orig_env_tok = os.environ.get("COURSE_BOOTSTRAP_TOKEN", "")
+os.environ["COURSE_BOOTSTRAP_TOKEN"] = "bad\udcff\udcfe-token"
+_r = c.post("/v1/bootstrap", json={"username": "admQ", "password": "adminpass123"},
+            headers={"Authorization": "Bearer abcdefghijklmnop"})
+os.environ["COURSE_BOOTSTRAP_TOKEN"] = _orig_env_tok
+chk("环境变量令牌含代理项 -> 401 不是 500", _r.status_code == 401, _r.text)
+
 print("通过 %d 项，失败 %d 项" % (ok, fail))

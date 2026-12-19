@@ -299,4 +299,19 @@ _db8.close()
 _r = c.get("/v1/me", headers=_AH2)
 chk("恢复表后 me 200", _r.status_code == 200, _r.text)
 
+# ---------- seq_items 被写成非数字（坏 meta）：不能 500，从 1 起跳过占用
+import sqlite3 as _sq7  # noqa: E402
+
+# tokens 表在前面被重建过，前面的令牌失效了；重新登录拿一个
+_r = c.post("/v1/auth/login", json={"username": "adm1", "password": "adminpass123"})
+_AH3 = {"Authorization": "Bearer " + (_r.json().get("accessToken") or "")}
+_db9 = _sq7.connect(str(__import__("app.config", fromlist=["x"]).DB_PATH))
+_db9.execute("UPDATE meta SET value = 'abc' WHERE key = 'seq_items'")
+_db9.commit()
+_db9.close()
+_r = c.post("/v1/item", json={"value": 1}, headers=_AH3)
+chk("seq_items 非数字 -> 201 不是 500", _r.status_code == 201, _r.text)
+_r = c.post("/v1/item", json={"value": 1}, headers=_AH3)
+chk("seq_items 非数字后可继续建", _r.status_code == 201, _r.text)
+
 print("通过 %d 项，失败 %d 项" % (ok, fail))

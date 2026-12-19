@@ -139,7 +139,13 @@ def next_id(conn: sqlite3.Connection, table: str, prefix: str) -> str:
     """用 meta 里的计数器生成 ID，避免并发下 max(id) 冲突。"""
     key = "seq_" + table
     row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
-    n = int(row["value"]) + 1 if row else 1
+    n = 1
+    if row:
+        try:
+            n = int(row["value"]) + 1
+        except (TypeError, ValueError):
+            # 计数器被写成了非数字：按「丢了」处理，从 1 开始并跳过已占用编号
+            n = 1
     # 计数器丢了（meta 被删）或落后时，跳过已经被占用的编号：
     # 否则 INSERT 会撞主键，连账号都建不出来
     while conn.execute(

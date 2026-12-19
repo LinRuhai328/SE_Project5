@@ -149,16 +149,18 @@ def list_accounts() -> dict:
 
 
 def update_access(caller: sqlite3.Row, target_id: str, role: str, status: str) -> dict:
-    if target_id == caller["id"] or caller["is_bootstrap"] and target_id == caller["id"]:
+    if target_id == caller["id"]:
         raise forbidden("不能修改自己的角色或状态")
-    with store.read() as conn:
-        target = conn.execute("SELECT * FROM accounts WHERE id = ?", (target_id,)).fetchone()
-    if target is None:
-        raise not_found("账号不存在")
-    if target["is_bootstrap"]:
-        raise forbidden("不能修改初始业务管理员")
-    changed = target["role"] != role or target["status"] != status
+    # 查目标、判身份、比新旧值、写、撤令牌——全在同一个事务里，避免 TOCTOU
     with store.tx() as conn:
+        target = conn.execute("SELECT * FROM accounts WHERE id = ?", (target_id,)).fetchone()
+        if target is None:
+            raise not_found("账号不存在")
+        if target["is_bootstrap"]:
+            raise forbidden("不能修改初始业务管理员")
+        if caller["is_bootstrap"] and target_id == caller["id"]:
+            raise forbidden("不能修改初始业务管理员")
+        changed = target["role"] != role or target["status"] != status
         conn.execute("UPDATE accounts SET role = ?, status = ? WHERE id = ?",
                      (role, status, target_id))
         if changed:

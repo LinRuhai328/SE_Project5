@@ -103,7 +103,8 @@ async def _read_json(request: Request) -> dict:
 
     try:
         data = json.loads(raw.decode("utf-8"), object_pairs_hook=no_dupes,
-                          parse_constant=_bad_constant, parse_float=Decimal)
+                          parse_constant=_bad_constant, parse_float=Decimal,
+                          parse_int=Decimal)
     except UnicodeDecodeError:
         raise invalid_json("正文不是 UTF-8")
     except _DuplicateKey as exc:

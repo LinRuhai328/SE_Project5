@@ -23,7 +23,12 @@ def hash_password(password: str, salt: str) -> str:
 
 
 def verify_password(password: str, salt: str, expected: str) -> bool:
-    return hmac.compare_digest(hash_password(password, salt), expected)
+    try:
+        return hmac.compare_digest(hash_password(password, salt), expected)
+    except (ValueError, TypeError):
+        # 库里的 salt 不是合法的十六进制（数据被改坏）：按验证失败处理，
+        # 不能让 bytes.fromhex 的 ValueError 冒成 500
+        return False
 
 
 def new_token() -> str:

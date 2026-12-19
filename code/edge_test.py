@@ -314,4 +314,20 @@ chk("seq_items 非数字 -> 201 不是 500", _r.status_code == 201, _r.text)
 _r = c.post("/v1/item", json={"value": 1}, headers=_AH3)
 chk("seq_items 非数字后可继续建", _r.status_code == 201, _r.text)
 
+# ---------- 库里 salt 被改成非 hex：login 应 401 不是 500（bytes.fromhex 的 ValueError）
+import sqlite3 as _sq8  # noqa: E402
+
+_db10 = _sq8.connect(str(__import__("app.config", fromlist=["x"]).DB_PATH))
+_db10.execute("UPDATE accounts SET salt = 'not-hex' WHERE username = 'adm1'")
+_db10.commit()
+_db10.close()
+_r = c.post("/v1/auth/login", json={"username": "adm1", "password": "adminpass123"})
+chk("salt 非 hex 时 login 401（不是 500）", _r.status_code == 401, _r.text)
+_db11 = _sq8.connect(str(__import__("app.config", fromlist=["x"]).DB_PATH))
+_db11.execute("UPDATE accounts SET salt = '00' WHERE username = 'adm1'")
+_db11.commit()
+_db11.close()
+_r = c.post("/v1/auth/login", json={"username": "adm1", "password": "adminpass123"})
+chk("salt 恢复 hex 后 login 401（哈希不符）", _r.status_code == 401, _r.text)
+
 print("通过 %d 项，失败 %d 项" % (ok, fail))

@@ -16,6 +16,7 @@ from decimal import Decimal
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
+from starlette.requests import ClientDisconnect
 
 from . import config, service, store, validation
 from .errors import (ApiError, forbidden, invalid_json, invalid_request, not_found,
@@ -97,11 +98,15 @@ async def _read_json(request: Request) -> dict:
     # 没有 Content-Length（分块传输）时，边读边数
     chunks = []
     total = 0
-    async for chunk in request.stream():
-        total += len(chunk)
-        if total > config.MAX_BODY_BYTES:
-            raise ApiError(413, "PAYLOAD_TOO_LARGE", "请求正文过大")
-        chunks.append(chunk)
+    try:
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > config.MAX_BODY_BYTES:
+                raise ApiError(413, "PAYLOAD_TOO_LARGE", "请求正文过大")
+            chunks.append(chunk)
+    except ClientDisconnect:
+        # 客户端在正文传完前断开：按「正文不完整」处理，别让 ASGI 层抛未处理异常
+        raise invalid_json("请求正文不完整")
     raw = b"".join(chunks)
     if not raw:
         raise invalid_json("请求正文为空")

@@ -75,17 +75,22 @@ def read():
 
 @contextmanager
 def tx():
-    """写事务：出错回滚。"""
+    """写事务：出错回滚。COMMIT 失败也要回滚，否则连接会卡在事务里。"""
     conn = connection()
     with _lock:
         conn.execute("BEGIN IMMEDIATE")
         try:
             yield conn
-        except Exception:
-            conn.execute("ROLLBACK")
-            raise
-        else:
             conn.execute("COMMIT")
+        except Exception:
+            # 包括 COMMIT 自身失败（磁盘满、I/O 错）：必须 ROLLBACK，
+            # 否则这条共享连接停在事务里，之后每个 tx() 都会
+            # "cannot start a transaction within a transaction"
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
 
 
 def get_meta(key: str) -> str | None:

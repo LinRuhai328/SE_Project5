@@ -145,4 +145,42 @@ chk("重复 id 422", r.status_code == 422)
 r = c.delete("/v1/item?id=I999", headers=AH)
 chk("删除不存在 404", r.status_code == 404)
 
+# ---------- COMMIT 失败后连接不能卡在事务里
+from app import store as _store  # noqa: E402
+
+_conn = _store.connection()
+
+
+class _CommitFails:
+    def __init__(self, inner):
+        self._inner = inner
+
+    def execute(self, sql, *args):
+        if sql == "COMMIT":
+            raise RuntimeError("disk I/O error")
+        return self._inner.execute(sql, *args)
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+_orig_conn = _store.connection
+_store.connection = lambda: _CommitFails(_conn)
+try:
+    with _store.tx() as _c:
+        _c.execute("CREATE TABLE IF NOT EXISTS _tx_probe(x)")
+    _raised = False
+except RuntimeError:
+    _raised = True
+_store.connection = _orig_conn
+chk("COMMIT 失败要抛出", _raised)
+chk("COMMIT 失败后不在事务里", _conn.in_transaction is False)
+try:
+    with _store.tx() as _c:
+        _c.execute("CREATE TABLE IF NOT EXISTS _tx_probe2(x)")
+    _after_ok = True
+except Exception:
+    _after_ok = False
+chk("COMMIT 失败后还能开新事务", _after_ok)
+
 print("通过 %d 项，失败 %d 项" % (ok, fail))

@@ -105,16 +105,26 @@ def get_meta(key: str) -> str | None:
     return row["value"] if row else None
 
 
-_TABLES = ("meta", "accounts", "tokens", "items")
+_EXPECTED_COLUMNS = {
+    "meta": {"key", "value"},
+    "accounts": {"id", "username", "password_hash", "salt", "display_name",
+                 "role", "status", "is_bootstrap", "created_at"},
+    "tokens": {"token", "account_id", "created_at", "revoked"},
+    "items": {"id", "value", "created_at"},
+}
 
 
 def schema_ok() -> bool:
-    """四张表都在才算结构可用（契约：存储和结构可用时 /v1/ready 才 200）。"""
+    """结构和必需的列都在才算可用（契约：存储和结构可用时 /v1/ready 才 200）。"""
     with _lock:
-        rows = connection().execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
-    names = {r["name"] for r in rows}
-    return all(name in names for name in _TABLES)
+        conn = connection()
+        for table, columns in _EXPECTED_COLUMNS.items():
+            rows = conn.execute("PRAGMA table_info({})".format(table)).fetchall()
+            if not rows and columns:
+                return False
+            if not columns <= {row["name"] for row in rows}:
+                return False
+    return True
 
 
 def set_meta(key: str, value: str) -> None:

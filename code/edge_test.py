@@ -249,4 +249,23 @@ _st4.init()
 _r = c.get("/v1/ready")
 chk("再 init 后 ready 200", _r.status_code == 200, _r.text)
 
+# ---------- 表在但列缺 -> ready 503；恢复 schema 后 200
+import sqlite3 as _sq5  # noqa: E402
+from app import store as _st5  # noqa: E402
+
+_db5 = _sq5.connect(str(__import__("app.config", fromlist=["x"]).DB_PATH))
+_db5.execute("ALTER TABLE accounts RENAME TO accounts_old")
+_db5.execute("CREATE TABLE accounts (id TEXT PRIMARY KEY, username TEXT)")
+_db5.commit()
+_db5.close()
+_r = c.get("/v1/ready")
+chk("缺列后 ready 503", _r.status_code == 503, _r.text)
+_db6 = _sq5.connect(str(__import__("app.config", fromlist=["x"]).DB_PATH))
+_db6.execute("DROP TABLE accounts")
+_db6.execute("ALTER TABLE accounts_old RENAME TO accounts")
+_db6.commit()
+_db6.close()
+_r = c.get("/v1/ready")
+chk("恢复表结构后 ready 200", _r.status_code == 200, _r.text)
+
 print("通过 %d 项，失败 %d 项" % (ok, fail))

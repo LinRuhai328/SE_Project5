@@ -113,6 +113,12 @@ def next_id(conn: sqlite3.Connection, table: str, prefix: str) -> str:
     key = "seq_" + table
     row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
     n = int(row["value"]) + 1 if row else 1
+    # 计数器丢了（meta 被删）或落后时，跳过已经被占用的编号：
+    # 否则 INSERT 会撞主键，连账号都建不出来
+    while conn.execute(
+            "SELECT 1 FROM {} WHERE id = ?".format(table),
+            ("{}{}".format(prefix, n),)).fetchone() is not None:
+        n += 1
     conn.execute(
         "INSERT INTO meta (key, value) VALUES (?, ?) "
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value",

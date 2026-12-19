@@ -183,4 +183,16 @@ except Exception:
     _after_ok = False
 chk("COMMIT 失败后还能开新事务", _after_ok)
 
+# ---------- 计数器丢了也能继续建（跳过已占用编号）
+import sqlite3 as _sqlite3  # noqa: E402
+
+_i = c.post("/v1/item", json={"value": 7}, headers=AH).json().get("id")
+_db = _sqlite3.connect(str(__import__("app.config", fromlist=["x"]).DB_PATH))
+_db.execute("DELETE FROM meta WHERE key = 'seq_items'")
+_db.commit()
+_db.close()
+_r = c.post("/v1/item", json={"value": 7}, headers=AH)
+chk("seq_items 丢失后仍能建（不撞主键）", _r.status_code == 201, _r.text)
+chk("新 id 不是已占用那个", _r.json().get("id") != _i, _r.text)
+
 print("通过 %d 项，失败 %d 项" % (ok, fail))

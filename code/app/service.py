@@ -115,9 +115,14 @@ def login(username: str, password: str) -> dict:
         raise invalid_credentials()
     token = security.new_token()
     with store.tx() as conn:
+        # 复查：verify_password 要 80ms，期间账号可能被停用/改角色并撤销了令牌；
+        # 在同一个事务里再确认一次状态，避免给已停用的账号签发新令牌
+        fresh = conn.execute("SELECT * FROM accounts WHERE id = ?", (row["id"],)).fetchone()
+        if fresh is None or fresh["status"] != "active":
+            raise invalid_credentials()
         conn.execute("INSERT INTO tokens (token, account_id, created_at) VALUES (?, ?, ?)",
                      (token, row["id"], _now()))
-    return {"accessToken": token, "tokenType": "Bearer", "user": _account(row)}
+    return {"accessToken": token, "tokenType": "Bearer", "user": _account(fresh)}
 
 
 def authenticate(token: str) -> sqlite3.Row:

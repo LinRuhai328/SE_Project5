@@ -35,7 +35,15 @@ def _item(row: sqlite3.Row) -> dict:
 
 
 def is_initialized() -> bool:
-    return store.get_meta("initialized") == "1"
+    """契约：空库启动 initialized=false；初始管理员创建成功后为 true。
+
+    标记和账号表应该是同步的，但万一标记被外部清掉而账号还在，
+    两者必须给同一个答案（否则 bootstrap 因「有账号」409、ready 却说 false）。
+    """
+    if store.get_meta("initialized") == "1":
+        return True
+    with store.read() as conn:
+        return _has_any_account(conn)
 
 
 def ready() -> dict:

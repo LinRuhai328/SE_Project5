@@ -195,4 +195,16 @@ _r = c.post("/v1/item", json={"value": 7}, headers=AH)
 chk("seq_items 丢失后仍能建（不撞主键）", _r.status_code == 201, _r.text)
 chk("新 id 不是已占用那个", _r.json().get("id") != _i, _r.text)
 
+# ---------- initialized 标记被清而账号还在时，ready 仍应 true（与 bootstrap 的 409 一致）
+import sqlite3 as _sqlite3b  # noqa: E402
+
+_db2 = _sqlite3b.connect(str(__import__("app.config", fromlist=["x"]).DB_PATH))
+_db2.execute("UPDATE meta SET value = '0' WHERE key = 'initialized'")
+_db2.commit()
+_db2.close()
+_r = c.get("/v1/ready")
+chk("标记被清后 ready 仍 true", _r.status_code == 200 and _r.json().get("initialized") is True, _r.text)
+_r = c.post("/v1/bootstrap", json={"username": "admZ", "password": "adminpass123"}, headers=BT)
+chk("标记被清后 bootstrap 仍 409", _r.status_code == 409, _r.text)
+
 print("通过 %d 项，失败 %d 项" % (ok, fail))

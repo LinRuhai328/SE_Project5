@@ -339,7 +339,9 @@ chk("空正文 400 INVALID_JSON", _r.status_code == 400 and _r.json()["code"] ==
 _r = c.post("/v1/auth/login", content=b"\xff\xfe\x00", headers=_CT)
 chk("非 UTF-8 正文 400 INVALID_JSON", _r.status_code == 400 and _r.json()["code"] == "INVALID_JSON", _r.text)
 
-_r = c.post("/v1/auth/login", content=(b"[" * 3000 + b"]" * 3000), headers=_CT)
+# Python 3.11 在 ~2500 层就 RecursionError，3.12 能解析到 ~8000 层——
+# 用 20000 层，两边的解释器都能触发那个 except RecursionError 分支
+_r = c.post("/v1/auth/login", content=(b"[" * 20000 + b"]" * 20000), headers=_CT)
 chk("深嵌套 JSON 400 INVALID_JSON", _r.status_code == 400 and _r.json()["code"] == "INVALID_JSON", _r.text)
 
 # 正文超过 1 MiB：边读边数的那条路径（没有 Content-Length 时）
@@ -356,5 +358,17 @@ def _chunks():
 _r = c.post("/v1/auth/login", content=_chunks(), headers=_CT)
 chk("chunked 超 1 MiB 也是 413",
     _r.status_code == 413 and _r.json()["code"] == "PAYLOAD_TOO_LARGE", _r.status_code)
+
+# 非数字的 Content-Length：按「没声明」处理，别 500，也别当成超大
+_r = c.post("/v1/auth/login", json={"username": "adm1", "password": "adminpass123"},
+            headers={"Content-Length": "abc"})
+chk("Content-Length 非数字不 500", _r.status_code in (200, 400, 401, 422), "%d %s" % (_r.status_code, _r.text[:80]))
+
+# password 不是字符串、displayName 不是字符串：都 422，不是 500
+_r = c.post("/v1/accounts", json={"username": "typecheck1", "password": 12345678})
+chk("password 传数字 422", _r.status_code == 422, _r.text)
+_r = c.post("/v1/accounts", json={"username": "typecheck2", "password": "goodpass123",
+                                  "displayName": 123})
+chk("displayName 传数字 422", _r.status_code == 422, _r.text)
 
 print("通过 %d 项，失败 %d 项" % (ok, fail))

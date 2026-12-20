@@ -37,7 +37,7 @@ jobs:
         working-directory: code
         run: python contract_test.py
 
-      - name: edge_test (66)
+      - name: edge_test (69)
         working-directory: code
         run: python edge_test.py
 

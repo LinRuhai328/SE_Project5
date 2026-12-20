@@ -137,7 +137,7 @@ async def _read_json(request: Request) -> dict:
                           parse_int=Decimal)
     except UnicodeDecodeError:
         raise invalid_json("正文不是 UTF-8")
-    except _DuplicateKey as exc:
+    except _DuplicateKey:
         raise invalid_json("JSON 中存在重复字段")
     except RecursionError:
         raise invalid_json("JSON 嵌套过深")

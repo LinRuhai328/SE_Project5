@@ -251,7 +251,6 @@ chk("再 init 后 ready 200", _r.status_code == 200, _r.text)
 
 # ---------- 表在但列缺 -> ready 503；恢复 schema 后 200
 import sqlite3 as _sq5  # noqa: E402
-from app import store as _st5  # noqa: E402
 
 _db5 = _sq5.connect(str(__import__("app.config", fromlist=["x"]).DB_PATH))
 _db5.execute("ALTER TABLE accounts RENAME TO accounts_old")

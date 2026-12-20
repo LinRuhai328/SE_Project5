@@ -348,4 +348,13 @@ _r = c.post("/v1/auth/login", content=_big, headers=_CT)
 chk("正文超 1 MiB 413 PAYLOAD_TOO_LARGE",
     _r.status_code == 413 and _r.json()["code"] == "PAYLOAD_TOO_LARGE", _r.status_code)
 
+# 同上，但走 chunked（没有 Content-Length）：边读边数那条路径
+def _chunks():
+    yield b'{"username": "a"}'
+    yield b" " * (1 << 20)
+
+_r = c.post("/v1/auth/login", content=_chunks(), headers=_CT)
+chk("chunked 超 1 MiB 也是 413",
+    _r.status_code == 413 and _r.json()["code"] == "PAYLOAD_TOO_LARGE", _r.status_code)
+
 print("通过 %d 项，失败 %d 项" % (ok, fail))

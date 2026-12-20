@@ -1,0 +1,57 @@
+name: Lab 5 CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r code/requirements.txt
+          # TestClient 需要 httpx；运行镜像里用不到，所以不在 code/wheels 里
+          pip install httpx pyflakes
+
+      - name: pyflakes
+        run: python -m pyflakes code/app code/*.py
+
+      - name: selftest (51)
+        working-directory: code
+        run: python selftest.py
+
+      - name: contract_test (87)
+        working-directory: code
+        run: python contract_test.py
+
+      - name: edge_test (61)
+        working-directory: code
+        run: python edge_test.py
+
+      - name: priority_test (22)
+        working-directory: code
+        run: python priority_test.py
+
+      - name: fuzz_test (1500 requests, expect 0 x 500)
+        working-directory: code
+        run: python fuzz_test.py
+
+      - name: Build image (offline, no network)
+        working-directory: code
+        run: |
+          # 先把基础镜像拉下来，再用 --network=none 复现评测机的离线构建
+          docker pull python:3.12-slim
+          docker build --platform linux/amd64 --network=none --pull=false -t lab5:ci .

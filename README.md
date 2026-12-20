@@ -1,5 +1,7 @@
 # 多人共享记账 —— HTTP API 与 Docker 容器化
 
+![Lab 5 CI](https://github.com/LinRuhai328/SE_Project5/actions/workflows/ci.yml/badge.svg)
+
 实验五的代码与报告。把前序实验（实验三/四）的记账系统从命令行接到 HTTP 上：
 8 个账号相关操作 + 5 个业务记录操作，按课程公共 API 约定 `common-v1`（`project = ledger`）实现，
 打包成离线可构建的 Docker 镜像。

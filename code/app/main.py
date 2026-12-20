@@ -20,8 +20,9 @@ from fastapi.responses import JSONResponse
 from starlette.requests import ClientDisconnect
 
 from . import config, service, store, validation
-from .errors import (ApiError, forbidden, invalid_json, invalid_request, not_found,
-                     not_ready, unauthenticated, unsupported_media)
+from .errors import (ApiError, already_initialized, forbidden, invalid_json,
+                     invalid_request, not_found, not_initialized, not_ready,
+                     unauthenticated, unsupported_media)
 
 # 契约里 ItemId / AccountId 的 pattern 都是 ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$
 ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
@@ -209,7 +210,7 @@ async def bootstrap(request: Request) -> dict:
     if not expected or not hmac.compare_digest(token_bytes, expected_bytes):
         raise unauthenticated("初始化令牌不正确")
     if service.is_initialized():
-        raise service_already()
+        raise already_initialized()
     _query_params(request, ())
     body = await _read_json(request)
     validation.require_fields(body, ("username", "password"), ("username", "password"))
@@ -218,15 +219,10 @@ async def bootstrap(request: Request) -> dict:
     return await asyncio.to_thread(service.bootstrap, username, password)
 
 
-def service_already():
-    from .errors import already_initialized
-    return already_initialized()
-
-
 @app.post("/v1/accounts", status_code=201)
 async def register(request: Request) -> dict:
     if not service.is_initialized():
-        raise _not_initialized()
+        raise not_initialized()
     _query_params(request, ())
     body = await _read_json(request)
     validation.require_fields(body, ("username", "password"),
@@ -237,11 +233,6 @@ async def register(request: Request) -> dict:
     if "displayName" in body:
         display = validation.check_display_name(body["displayName"])
     return await asyncio.to_thread(service.register, username, password, display)
-
-
-def _not_initialized():
-    from .errors import not_initialized
-    return not_initialized()
 
 
 @app.post("/v1/auth/login")

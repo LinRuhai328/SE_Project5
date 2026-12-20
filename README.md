@@ -31,7 +31,7 @@
     │   └── __init__.py
     ├── selftest.py          51 项自测（TestClient）
     ├── contract_test.py     87 项契约边界
-    ├── edge_test.py         61 项边界（OWASP 视角）
+    ├── edge_test.py         65 项边界（OWASP 视角）
     ├── priority_test.py     22 项多错并存优先级
     └── fuzz_test.py         1500 个随机请求找 500
 ```
@@ -93,12 +93,14 @@ curl -s -X POST http://127.0.0.1:8080/v1/bootstrap \
 cd code
 python selftest.py        # 51 项
 python contract_test.py   # 87 项
-python edge_test.py       # 61 项
+python edge_test.py       # 65 项
 python priority_test.py   # 22 项
 python fuzz_test.py       # 1500 个随机请求
 ```
 
-合计 **221 项断言 + 1500 个随机请求**，全部通过。另用课程离线评测器跑公开样例 **6/6**，
+分支覆盖率（coverage 7.17.2，--branch，四个脚本合并）：**93%**（578 条语句 / 160 个分支），main.py 94%。CI 里用 --fail-under=92 卡住。
+
+合计 **225 项断言 + 1500 个随机请求**，全部通过。另用课程离线评测器跑公开样例 **6/6**，
 在线评测平台（oj.yifeizhang.top）提交同一份 ZIP 也是 **6/6**（回执 `49751d8cf51e544f7c6e0c8f`）。
 
 ## 规模

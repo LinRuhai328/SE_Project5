@@ -8,3 +8,5 @@ __pycache__/
 *.db-shm
 _report.html
 _t.pdf
+.coverage
+.coverage.*

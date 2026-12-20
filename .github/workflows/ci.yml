@@ -24,7 +24,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r code/requirements.txt
           # TestClient 需要 httpx；运行镜像里用不到，所以不在 code/wheels 里
-          pip install httpx pyflakes
+          pip install httpx pyflakes coverage
 
       - name: pyflakes
         run: python -m pyflakes code/app code/*.py
@@ -37,7 +37,7 @@ jobs:
         working-directory: code
         run: python contract_test.py
 
-      - name: edge_test (61)
+      - name: edge_test (65)
         working-directory: code
         run: python edge_test.py
 
@@ -48,6 +48,15 @@ jobs:
       - name: fuzz_test (1500 requests, expect 0 x 500)
         working-directory: code
         run: python fuzz_test.py
+
+      - name: branch coverage (expect >= 92%)
+        working-directory: code
+        run: |
+          rm -f .coverage
+          for t in selftest contract_test edge_test priority_test; do
+            python -m coverage run --append --source=app --branch "$t.py" || exit 1
+          done
+          python -m coverage report -m --fail-under=92
 
       - name: Build image (offline, no network)
         working-directory: code

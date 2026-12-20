@@ -3,6 +3,7 @@
 
 覆盖：204 头、并发注册/初始化、账号排序、长度边界、emoji 密码、Type 检查等。
 """
+import json
 import os
 import secrets
 import sys
@@ -328,5 +329,23 @@ _db11.commit()
 _db11.close()
 _r = c.post("/v1/auth/login", json={"username": "adm1", "password": "adminpass123"})
 chk("salt 恢复 hex 后 login 401（哈希不符）", _r.status_code == 401, _r.text)
+
+# ---------- 正文层的四条路径（原来没有测试脚本打到这里，覆盖率报告里是 Miss）
+_CT = {"Content-Type": "application/json"}
+
+_r = c.post("/v1/auth/login", content=b"", headers=_CT)
+chk("空正文 400 INVALID_JSON", _r.status_code == 400 and _r.json()["code"] == "INVALID_JSON", _r.text)
+
+_r = c.post("/v1/auth/login", content=b"\xff\xfe\x00", headers=_CT)
+chk("非 UTF-8 正文 400 INVALID_JSON", _r.status_code == 400 and _r.json()["code"] == "INVALID_JSON", _r.text)
+
+_r = c.post("/v1/auth/login", content=(b"[" * 3000 + b"]" * 3000), headers=_CT)
+chk("深嵌套 JSON 400 INVALID_JSON", _r.status_code == 400 and _r.json()["code"] == "INVALID_JSON", _r.text)
+
+# 正文超过 1 MiB：边读边数的那条路径（没有 Content-Length 时）
+_big = json.dumps({"username": "a"}).encode() + b" " * (1 << 20)
+_r = c.post("/v1/auth/login", content=_big, headers=_CT)
+chk("正文超 1 MiB 413 PAYLOAD_TOO_LARGE",
+    _r.status_code == 413 and _r.json()["code"] == "PAYLOAD_TOO_LARGE", _r.status_code)
 
 print("通过 %d 项，失败 %d 项" % (ok, fail))

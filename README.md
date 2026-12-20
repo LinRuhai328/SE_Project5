@@ -8,7 +8,7 @@
 
 - 语言 / 存储：Python 3.12、SQLite（标准库 `sqlite3`，数据库在 `/data/ledger.db`）
 - 框架：FastAPI 0.115.6 + Uvicorn 0.34.0（依赖都打在 `code/wheels/` 里，离线安装）
-- 完整报告：`实验报告.pdf`（27 页，含 51 条书签）
+- 完整报告：`实验报告.pdf`（29 页，含 52 条书签）
 
 ## 目录
 

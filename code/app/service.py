@@ -177,8 +177,6 @@ def update_access(caller: sqlite3.Row, target_id: str, role: str, status: str) -
             raise not_found("账号不存在")
         if target["is_bootstrap"]:
             raise forbidden("不能修改初始业务管理员")
-        if caller["is_bootstrap"] and target_id == caller["id"]:
-            raise forbidden("不能修改初始业务管理员")
         changed = target["role"] != role or target["status"] != status
         conn.execute("UPDATE accounts SET role = ?, status = ? WHERE id = ?",
                      (role, status, target_id))

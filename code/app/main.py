@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hmac
 import json
 import os
@@ -22,20 +23,22 @@ from . import config, service, store, validation
 from .errors import (ApiError, forbidden, invalid_json, invalid_request, not_found,
                      not_ready, unauthenticated, unsupported_media)
 
-app = FastAPI(title="多人共享记账 API", version="1.0.0")
-
 # 契约里 ItemId / AccountId 的 pattern 都是 ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$
 ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 
 
-@app.on_event("startup")
-def _startup() -> None:
+@contextlib.asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    """启动时建表。存储不可用时别让进程退出：/v1/ready 该返回 503 NOT_READY，
+    而不是让整个服务起不来（客户端只会看到连接被拒）。"""
     try:
         store.init()
     except Exception:  # noqa: BLE001
-        # 存储不可用时别让进程退出：/v1/ready 应该按契约返回 503 NOT_READY，
-        # 而不是让整个服务起不来（那样客户端只会看到连接被拒）
         pass
+    yield
+
+
+app = FastAPI(title="多人共享记账 API", version="1.0.0", lifespan=_lifespan)
 
 
 @app.exception_handler(sqlite3.Error)

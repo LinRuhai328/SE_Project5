@@ -98,7 +98,7 @@ python priority_test.py   # 22 项
 python fuzz_test.py       # 1500 个随机请求
 ```
 
-分支覆盖率（coverage 7.17.2，--branch，四个脚本合并）：**94%**（576 条语句 / 158 个分支），main.py 96%。CI 里用 --fail-under=92 卡住。
+分支覆盖率（coverage 7.17.2，--branch，四个脚本合并）：**94%**（576 条语句 / 158 个分支），main.py 96%。CI 里用 --fail-under=94 卡住。
 
 合计 **229 项断言 + 1500 个随机请求**，全部通过。另用课程离线评测器跑公开样例 **6/6**，
 在线评测平台（oj.yifeizhang.top）提交同一份 ZIP 也是 **6/6**（回执 `4da4e046ab980433043d040a`）。

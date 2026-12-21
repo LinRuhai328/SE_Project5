@@ -371,4 +371,25 @@ _r = c.post("/v1/accounts", json={"username": "typecheck2", "password": "goodpas
                                   "displayName": 123})
 chk("displayName 传数字 422", _r.status_code == 422, _r.text)
 
+# ---------- 文档端点关掉、安全响应头、ready 的查询参数、尾斜杠
+for _p in ("/docs", "/redoc", "/openapi.json"):
+    _r = c.get(_p)
+    chk("默认文档端点 %s 已关" % _p, _r.status_code == 404, "%d %s" % (_r.status_code, _r.text[:60]))
+
+_r = c.get("/v1/ready")
+_r_headers = {k.lower(): v for k, v in _r.headers.items()}
+chk("安全头 nosniff", _r_headers.get("x-content-type-options") == "nosniff", _r_headers)
+chk("安全头 frame", _r_headers.get("x-frame-options") == "DENY", _r_headers)
+chk("安全头 cache-control", _r_headers.get("cache-control") == "no-store", _r_headers)
+chk("安全头 CSP", "default-src 'none'" in _r_headers.get("content-security-policy", ""), _r_headers)
+
+_r = c.get("/v1/ready?foo=1")
+chk("ready 带未知查询参数 422", _r.status_code == 422, _r.text)
+_r = c.get("/v1/ready?id=I1")
+chk("ready 带 id 查询参数 422", _r.status_code == 422, _r.text)
+_r = c.get("/v1/ready?x=1&x=2")
+chk("ready 重复查询参数 422", _r.status_code == 422, _r.text)
+_r = c.get("/v1/ready/")
+chk("尾斜杠路径 404（不重定向）", _r.status_code == 404, "%d" % _r.status_code)
+
 print("通过 %d 项，失败 %d 项" % (ok, fail))

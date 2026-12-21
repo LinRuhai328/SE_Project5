@@ -17,6 +17,7 @@ from decimal import Decimal
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
+from starlette.datastructures import MutableHeaders
 from starlette.requests import ClientDisconnect
 
 from . import config, service, store, validation
@@ -26,6 +27,35 @@ from .errors import (ApiError, already_initialized, forbidden, invalid_json,
 
 # 契约里 ItemId / AccountId 的 pattern 都是 ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$
 ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+
+# 安全响应头：纯 ASGI 中间件添加，不缓冲正文、不改变流式读取路径
+_SECURITY_HEADERS = {
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    "referrer-policy": "no-referrer",
+    "cache-control": "no-store",
+    "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+    "cross-origin-resource-policy": "same-origin",
+}
+
+
+class _SecurityHeadersMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for name, value in _SECURITY_HEADERS.items():
+                    headers.setdefault(name, value)
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
 
 
 @contextlib.asynccontextmanager
@@ -39,7 +69,10 @@ async def _lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="多人共享记账 API", version="1.0.0", lifespan=_lifespan)
+app = FastAPI(title="多人共享记账 API", version="1.0.0", lifespan=_lifespan,
+              docs_url=None, redoc_url=None, openapi_url=None,
+              redirect_slashes=False)
+app.add_middleware(_SecurityHeadersMiddleware)
 
 
 @app.exception_handler(sqlite3.Error)
@@ -186,7 +219,10 @@ def _bad_constant(name: str):
 
 
 @app.get("/v1/ready")
-def ready() -> dict:
+def ready(request: Request) -> dict:
+    # 契约：只接受各操作列出的查询参数，重复或未知参数返回 422。
+    # /v1/ready 没有声明查询参数，所以任何参数都该被拒。
+    _query_params(request, ())
     try:
         return service.ready()
     except Exception:  # noqa: BLE001
@@ -342,7 +378,9 @@ def delete_item(request: Request) -> Response:
 # uvicorn 的入口：python -m app.main
 def main() -> None:
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8080, log_level="info")
+    # server_header=False：响应里不带 Server 头，别把服务器版本告诉外面
+    uvicorn.run(app, host="0.0.0.0", port=8080, log_level="info",
+                server_header=False)
 
 
 if __name__ == "__main__":
